@@ -220,6 +220,18 @@ code, .mono { font-family: "Cascadia Code", "Consolas", monospace; }
   border: 1px solid rgba(255, 77, 109, 0.55);
 }
 
+/* AMD Radeon Dedicated Edition Crimson-Gold Theme Accent */
+body.amd-theme .hero-card {
+  background: linear-gradient(125deg, rgba(237, 28, 36, 0.24), rgba(18, 14, 24, 0.90) 48%, rgba(255, 140, 40, 0.18));
+  border-color: rgba(255, 78, 80, 0.34);
+}
+body.amd-theme .hero-kicker { color: #ff7b6b; }
+body.amd-theme .hw-pill { background: rgba(237, 28, 36, 0.22); color: #ff8c7a; }
+body.amd-theme .btn-launch {
+  background: linear-gradient(135deg, #e6192e, #ff4b2b 58%, #ff9a2e);
+  box-shadow: 0 8px 28px rgba(230, 25, 46, 0.42);
+}
+
 .setup-banner {
   display: flex; justify-content: space-between; align-items: center; gap: 14px;
   padding: 14px 18px; border-radius: 14px; margin-bottom: 14px;

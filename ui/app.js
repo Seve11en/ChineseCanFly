@@ -32,7 +32,9 @@ const appState = {
 };
 
 const ENV_META = [
-  { key: "LARP_HOST_FLOAT", title: "原生快速浮点（LARP_HOST_FLOAT）", safe: true, tag: "进阶·默认关", desc: "英伟达原生浮点快速指令（高配新驱动可提帧；若遇 Device Removed 请关闭）。" },
+  { key: "LARP_RECORD_PRIORITY", title: "渲染录制提权（LARP_RECORD_PRIORITY）", safe: true, tag: "A卡防卡顿推荐", desc: "渲染录制阶段临时提升线程优先级，减少 A 卡与多核处理器上的绘制等待卡顿。" },
+  { key: "LARP_AMD_GLASS_PREPASS", title: "AMD 玻璃预通道开关（LARP_AMD_GLASS_PREPASS）", safe: true, tag: "A卡防卡死", desc: "留空即按 A 卡型号自动跳过易致卡死的玻璃预通道（仅排障时手动强开）。" },
+  { key: "LARP_HOST_FLOAT", title: "原生快速浮点（LARP_HOST_FLOAT）", safe: true, amdHide: true, tag: "进阶·默认关", desc: "英伟达原生浮点快速指令（高配新驱动可提帧；若遇 Device Removed 请关闭）。" },
   { key: "LARP_SUN_TILE_PACK", title: "太阳阴影紧包（LARP_SUN_TILE_PACK）", safe: true, tag: "进阶·默认关", desc: "紧凑打包太阳阴影分块标志位，减少显存带宽占用（实验项，默认关）。" },
   { key: "VODKA_BATCH_DETILE", title: "贴图批量解块（VODKA_BATCH_DETILE）", safe: true, tag: "进阶·默认关", desc: "批量化贴图去瓦片化波次，缓解高速开车卡顿（部分驱动易触发 TDR，默认关）。" },
   { key: "VODKA_SCOPED_BARRIERS", title: "精准管线屏障（VODKA_SCOPED_BARRIERS）", safe: true, tag: "进阶·默认关", desc: "收窄管线屏障作用域提帧（部分显卡/老驱动易引发 Device Removed，默认关）。" },
@@ -151,9 +153,22 @@ function zhReflexName(r) {
 function renderHardware(hw) {
   if (!hw) return;
   appState.hardware = hw;
+  if (hw.is_amd_edition) {
+    document.body.classList.add("amd-theme");
+    const sub = document.getElementById("brandSub");
+    if (sub) sub.textContent = "A卡专享版 (AMD v1.0.2)";
+    const k = document.getElementById("heroKicker");
+    if (k) k.textContent = "AMD RADEON 专享 · RDNA 分代自适应 · 零 N 卡库冲突";
+    const t = document.getElementById("heroTitle");
+    if (t) t.textContent = "中国人能飞 · A卡专享启动台";
+  }
   const shortGpu = hw.gpu_name.replace("NVIDIA GeForce ", "");
   const up = zhUpscalerName(hw.rec_upscaler);
-  const fgLabel = hw.supports_dlss_fg ? "硬件双倍帧 (DLSS-G)" : "通用双倍帧 (FSR)";
+  const fgLabel = hw.is_amd_edition
+    ? "AMD 通用倍帧 (FSR / XeSS)"
+    : hw.supports_dlss_fg
+      ? "硬件双倍帧 (DLSS-G)"
+      : "通用双倍帧 (FSR)";
   document.getElementById("hwTierBadge").textContent = hw.tier_badge;
   document.getElementById("hwBannerText").textContent =
     `本机识别：显卡（${shortGpu} · ${hw.vram_gb}G）· 处理器（${hw.cpu_name} · ${hw.cpu_threads} 线程）· 显示器 ${hw.monitor_width}×${hw.monitor_height} ${hw.monitor_hz} 赫兹`;
@@ -218,9 +233,10 @@ function renderState(st) {
   // Populate settings controls
   setVal("cfgResolution", st.resolution);
   setVal("cfgConsole", st.console);
-  setVal("iniUpscaler", ini.upscaler || "dlss");
+  setVal("iniUpscaler", ini.upscaler || (appState.hardware && appState.hardware.is_amd_edition ? "fsr" : "dlss"));
   setVal("iniUpscalerMode", mode);
   setVal("iniFrameGen", fg === "off" ? "__DELETE__" : fg);
+  setVal("iniFrameGenVendor", ini.frame_generator || (appState.hardware ? appState.hardware.rec_frame_generator : "fsr"));
   setVal("iniReflex", reflex);
   setVal("iniRR", ini.ray_reconstruction || "off");
   setVal("iniSharpen", ini.upscaler_sharpening || "off");
@@ -250,7 +266,8 @@ function renderState(st) {
 
   // Render Env Shield
   const envGrid = document.getElementById("envGrid");
-  envGrid.innerHTML = ENV_META.map((m) => {
+  const isAmdEd = !!(appState.hardware && appState.hardware.is_amd_edition);
+  envGrid.innerHTML = ENV_META.filter((m) => !(isAmdEd && m.amdHide)).map((m) => {
     const val = (st.env_flags || {})[m.key];
     const on = !!val && val !== "0" && val !== "off";
     return `
@@ -867,7 +884,7 @@ async function saveAllSettings() {
     upscaler: document.getElementById("iniUpscaler").value,
     upscaler_mode: document.getElementById("iniUpscalerMode").value,
     frame_generation: document.getElementById("iniFrameGen").value,
-    frame_generator: appState.hardware ? appState.hardware.rec_frame_generator : "dlss",
+    frame_generator: document.getElementById("iniFrameGenVendor").value || (appState.hardware ? appState.hardware.rec_frame_generator : "fsr"),
     reflex: document.getElementById("iniReflex").value,
     ray_reconstruction: document.getElementById("iniRR").value,
     upscaler_sharpening: document.getElementById("iniSharpen").value,
