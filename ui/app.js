@@ -975,7 +975,7 @@ async function bootApp() {
       renderState(res.state);
       const cb = document.getElementById("crashBanner");
       if (cb) cb.classList.add("hidden");
-      toast("已切换至【🛡️ 防崩溃安全模式】：关闭异步计算/光追/HDR/实验开关，收紧显存预算！");
+      toast("已切换【🛡️ 防崩溃安全模式】：最低光追防挂死、关异步/HDR/实验开关并收紧显存预算！");
     } catch (e) { toast(e.message, true); }
   };
 
@@ -984,6 +984,14 @@ async function bootApp() {
       const res = await invoke("clear_shader_cache");
       toast(res.message);
       refreshHealth();
+    } catch (e) { toast(e.message, true); }
+  };
+
+  const exportDiagFlow = async () => {
+    try {
+      toast("正在打包硬件、配置与脱敏日志（绝不含存档）...");
+      const res = await invoke("export_diag_zip");
+      toast(res.message);
     } catch (e) { toast(e.message, true); }
   };
 
@@ -1000,9 +1008,8 @@ async function bootApp() {
   document.getElementById("btnCrashSafe").addEventListener("click", applySafeModeFlow);
   document.getElementById("btnCrashClearCache").addEventListener("click", clearCacheFlow);
   document.getElementById("btnClearCacheHealth").addEventListener("click", clearCacheFlow);
-  document.getElementById("btnCrashOpenLogs").addEventListener("click", () => {
-    if (appState.state) invoke("open_path", { path: appState.state.root_dir + "\\logs" });
-  });
+  document.getElementById("btnCrashExportDiag").addEventListener("click", exportDiagFlow);
+  document.getElementById("btnExportDiagHealth").addEventListener("click", exportDiagFlow);
   document.getElementById("btnCrashDismiss").addEventListener("click", () => {
     document.getElementById("crashBanner").classList.add("hidden");
   });
