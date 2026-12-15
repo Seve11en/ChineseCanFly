@@ -2,6 +2,7 @@
 
 mod bindings;
 mod config;
+mod diag_export;
 mod hardware;
 mod health;
 mod log_analyzer;
@@ -74,6 +75,19 @@ fn enable_dark_titlebar(hwnd: isize) {
         // DWMWA_USE_IMMERSIVE_DARK_MODE = 20
         let _ = DwmSetWindowAttribute(hwnd, 20, &val as *const u32 as *const _, 4);
     }
+}
+
+fn reveal_in_explorer(path: &str) -> Result<(), String> {
+    let p = Path::new(path);
+    if !p.exists() {
+        return Err(format!("路径不存在: {path}"));
+    }
+    Command::new("explorer.exe")
+        .arg(format!("/select,{path}"))
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map_err(|e| format!("打开资源管理器失败: {e}"))?;
+    Ok(())
 }
 
 fn open_in_explorer(path: &str) -> Result<(), String> {
@@ -322,6 +336,13 @@ fn handle_command(
             let root = root_lock.lock().unwrap().clone();
             let fresh = bindings::save_bindings(&root, &cfg)?;
             Ok(serde_json::to_value(fresh).map_err(|e| e.to_string())?)
+        }
+        "export_diag_zip" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let res = diag_export::export_diagnostic_zip(&root, &st, &hw)?;
+            let _ = reveal_in_explorer(&res.zip_path);
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
         }
         "open_path" => {
             let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;

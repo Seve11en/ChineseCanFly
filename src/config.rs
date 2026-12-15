@@ -289,7 +289,9 @@ pub fn write_user_env_flags(flags: &BTreeMap<String, String>) -> Result<(), Stri
 }
 
 pub fn detect_preset(subrender: u32, async_compute: bool, rt: &str, ini: &BTreeMap<String, String>) -> String {
-    if !async_compute && rt == "off" {
+    let is_min_rt = ini.get("bvh_quality").map(|s| s.as_str()) == Some("low")
+        && ini.get("async_compute_enabled").map(|s| s.as_str()) == Some("off");
+    if !async_compute && (rt == "off" || is_min_rt) {
         return "safe_mode".into();
     }
     let mode = ini.get("upscaler_mode").map(|s| s.as_str()).unwrap_or("native");
@@ -518,6 +520,7 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
         "lens_flares_screen_res_div_exponent",
         "map_msaa",
         "sync_interval",
+        "async_compute_enabled",
     ];
 
     match resolved_id {
@@ -529,10 +532,20 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             st.allow_tearing = false;
             st.vsync = false;
             st.async_compute = false;
-            st.rt = "off".into();
+            // Keep LARP_RT=hardware on RT-capable GPUs with minimum RT settings to avoid
+            // full shader recompile TDR and empty-TLAS 0x887A0006 GPU hangs; only use "off" on non-RT cards.
+            st.rt = hw.rec_rt.clone();
             for k in secondary_keys {
                 ini_patch.insert(k.into(), "__DELETE__".into());
             }
+            ini_patch.insert("async_compute_enabled".into(), "off".into());
+            ini_patch.insert("bvh_quality".into(), "low".into());
+            ini_patch.insert("global_illumination_quality".into(), "low".into());
+            ini_patch.insert("reflection_quality".into(), "low".into());
+            ini_patch.insert("rt_directional_shadows".into(), "low".into());
+            ini_patch.insert("rt_local_shadows".into(), "low".into());
+            ini_patch.insert("rt_lod_light_shadows".into(), "off".into());
+            ini_patch.insert("rt_dynamic_shadows".into(), "off".into());
             ini_patch.insert("upscaler".into(), upscaler);
             ini_patch.insert("upscaler_mode".into(), "balanced".into());
             ini_patch.insert("upscaler_sharpening".into(), "off".into());
