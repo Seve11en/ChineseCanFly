@@ -364,8 +364,13 @@ fn main() -> wry::Result<()> {
     let proxy = event_loop.create_proxy();
 
     let win_icon = tao::window::Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok();
+    let win_title = if cfg!(feature = "amd-edition") {
+        "中国人能飞 · A卡专享版 (AMD Radeon v1.0.2)"
+    } else {
+        "中国人能飞 · 全硬件自适应启动器"
+    };
     let window = WindowBuilder::new()
-        .with_title("中国人能飞 · 全硬件自适应启动器")
+        .with_title(win_title)
         .with_window_icon(win_icon)
         .with_inner_size(LogicalSize::new(1320.0, 860.0))
         .with_min_inner_size(LogicalSize::new(1060.0, 700.0))

@@ -266,15 +266,31 @@ fn apply_common_env(cmd: &mut Command, st: &LauncherState) {
     if sr.is_dir() {
         cmd.env("LARP_SHADER_REPLACE", &sr);
     }
-    for (k, sub) in [
-        ("LARP_DLSS_PATH", "dlss"),
-        ("LARP_FSR_PATH", "fsr"),
-        ("LARP_XESS_PATH", "xess"),
-        ("LARP_STREAMLINE_DIR", "streamline"),
-    ] {
-        let p = root.join(sub);
-        if p.is_dir() {
-            cmd.env(k, p);
+    let is_amd_edition = cfg!(feature = "amd-edition");
+    if is_amd_edition {
+        // AMD edition strictly isolates NVIDIA DLSS / Streamline / HostFloat to avoid DXGI hook conflicts
+        cmd.env_remove("LARP_DLSS_PATH");
+        cmd.env_remove("LARP_STREAMLINE_DIR");
+        cmd.env_remove("LARP_HOST_FLOAT");
+        // Ensure draw-list translators receive demand priority boost while title waits (cuts hitches on AMD)
+        cmd.env("LARP_THIN_PRIORITY", "demand");
+        for (k, sub) in [("LARP_FSR_PATH", "fsr"), ("LARP_XESS_PATH", "xess")] {
+            let p = root.join(sub);
+            if p.is_dir() {
+                cmd.env(k, p);
+            }
+        }
+    } else {
+        for (k, sub) in [
+            ("LARP_DLSS_PATH", "dlss"),
+            ("LARP_FSR_PATH", "fsr"),
+            ("LARP_XESS_PATH", "xess"),
+            ("LARP_STREAMLINE_DIR", "streamline"),
+        ] {
+            let p = root.join(sub);
+            if p.is_dir() {
+                cmd.env(k, p);
+            }
         }
     }
     cmd.env("LARP_SDL_PATH", root);
@@ -324,6 +340,10 @@ fn apply_common_env(cmd: &mut Command, st: &LauncherState) {
     }
     // Clear then apply user's managed Turbo env flags cleanly
     for &k in crate::config::TURBO_ENV_KEYS {
+        if is_amd_edition && k == "LARP_HOST_FLOAT" {
+            cmd.env_remove(k);
+            continue;
+        }
         match st.env_flags.get(k).map(|s| s.trim()) {
             Some(v) if !v.is_empty() && v != "0" && v != "off" => {
                 cmd.env(k, v);

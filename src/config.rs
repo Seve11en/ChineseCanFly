@@ -8,6 +8,8 @@ use winreg::enums::*;
 use winreg::RegKey;
 
 pub const TURBO_ENV_KEYS: &[&str] = &[
+    "LARP_RECORD_PRIORITY",
+    "LARP_AMD_GLASS_PREPASS",
     "LARP_HOST_FLOAT",
     "LARP_SUN_TILE_PACK",
     "VODKA_BATCH_DETILE",
@@ -474,7 +476,11 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
     let mut st = load_state(root, hw);
     let mut ini_patch: BTreeMap<String, String> = BTreeMap::new();
     let enable_rcas = matches!(resolved_id, "quality_55" | "fg2x_highhz");
-    let env_flags = hardware::recommended_env_flags(hw, enable_rcas);
+    let env_flags = if resolved_id == "safe_mode" {
+        BTreeMap::new()
+    } else {
+        hardware::recommended_env_flags(hw, enable_rcas)
+    };
 
     // Hardware-adaptive baseline: safe VRAM budget, monitor-matched resolution, vendor-matched upscaler
     st.resolution = hw.rec_resolution.clone();

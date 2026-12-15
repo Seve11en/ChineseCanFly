@@ -23,6 +23,8 @@ pub struct HardwareProfile {
     pub supports_fsr_fg: bool,
     pub supports_reflex: bool,
     pub supports_hw_rt: bool,
+    pub is_amd_edition: bool,
+    pub amd_arch: String, // "rdna4" | "rdna3" | "rdna2" | "legacy" | ""
     // Adaptive recommendations
     pub rec_resolution: String,
     pub rec_card_budget: u64,
@@ -204,6 +206,29 @@ fn query_nvidia_static() -> Option<(String, u32)> {
     Some((name, vram))
 }
 
+fn detect_amd_arch(name: &str, vendor: &str) -> String {
+    if vendor != "amd" {
+        return String::new();
+    }
+    let up = name.to_ascii_uppercase();
+    for token in up.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if token.len() == 4 && token.chars().all(|c| c.is_ascii_digit()) {
+            if let Ok(num) = token.parse::<u32>() {
+                if (9000..10000).contains(&num) {
+                    return "rdna4".into();
+                } else if (7000..9000).contains(&num) {
+                    return "rdna3".into();
+                } else if (6000..7000).contains(&num) {
+                    return "rdna2".into();
+                } else {
+                    return "legacy".into();
+                }
+            }
+        }
+    }
+    "legacy".into()
+}
+
 fn supports_hardware_rt(name: &str, vendor: &str) -> bool {
     let up = name.to_ascii_uppercase();
     if vendor == "nvidia" {
@@ -272,15 +297,19 @@ pub fn detect_hardware() -> HardwareProfile {
         .unwrap_or(8);
     let (monitor_width, monitor_height, monitor_hz) = query_primary_monitor();
 
+    let is_amd_edition = cfg!(feature = "amd-edition");
+    let amd_arch = detect_amd_arch(&gpu_name, &gpu_vendor);
     let up_gpu = gpu_name.to_ascii_uppercase();
-    let supports_dlss = gpu_vendor == "nvidia" && up_gpu.contains("RTX");
-    let supports_dlss_fg = is_rtx_40_or_50(&gpu_name);
-    let supports_reflex = gpu_vendor == "nvidia";
+    let supports_dlss = !is_amd_edition && gpu_vendor == "nvidia" && up_gpu.contains("RTX");
+    let supports_dlss_fg = !is_amd_edition && is_rtx_40_or_50(&gpu_name);
+    let supports_reflex = !is_amd_edition && gpu_vendor == "nvidia";
     let supports_fsr_fg = gpu_vendor == "amd" || gpu_vendor == "nvidia" || gpu_vendor == "intel";
     let supports_hw_rt = supports_hardware_rt(&gpu_name, &gpu_vendor);
     let rec_rt = if supports_hw_rt { "hardware".to_string() } else { "off".to_string() };
 
-    let rec_upscaler = if supports_dlss {
+    let rec_upscaler = if is_amd_edition {
+        "fsr".to_string()
+    } else if supports_dlss {
         "dlss".to_string()
     } else if gpu_vendor == "intel" && up_gpu.contains("ARC") {
         "xess".to_string()
@@ -288,7 +317,9 @@ pub fn detect_hardware() -> HardwareProfile {
         "fsr".to_string()
     };
 
-    let rec_frame_generator = if supports_dlss_fg {
+    let rec_frame_generator = if is_amd_edition {
+        "fsr".to_string()
+    } else if supports_dlss_fg {
         "dlss".to_string()
     } else {
         "fsr".to_string()
@@ -313,7 +344,32 @@ pub fn detect_hardware() -> HardwareProfile {
     let rec_subrender_async = if cpu_threads >= 10 { 5 } else { 4 };
     let rec_subrender_heavy = rec_subrender_async;
 
-    let (rec_preset_id, rec_preset_reason, tier_badge) = if vram_gb <= 8 {
+    let (rec_preset_id, rec_preset_reason, tier_badge) = if is_amd_edition {
+        let arch_label = match amd_arch.as_str() {
+            "rdna4" => "RDNA 4 (FSR 4)",
+            "rdna3" => "RDNA 3 (FSR 3.1)",
+            "rdna2" => "RDNA 2 (FSR 3.1)",
+            "legacy" => "AMD 经典架构",
+            _ => "A卡专享模式",
+        };
+        if vram_gb <= 8 || amd_arch == "legacy" {
+            (
+                "native_60".to_string(),
+                format!(
+                    "A卡专享识别：{arch_label} · {vram_gb}G 显存，推荐【稳 60 帧无插帧档】（FSR 平衡 + {rec_card_budget} 兆安全预算 + 防卡顿调度）"
+                ),
+                format!("AMD {arch_label} · {vram_gb}G"),
+            )
+        } else {
+            (
+                "quality_55".to_string(),
+                format!(
+                    "A卡专享识别：{arch_label} · {vram_gb}G 显存，推荐【高清质量流畅档】（FSR 质量 + 5 线程异步 + 零 N 卡库冲突）"
+                ),
+                format!("AMD {arch_label} · {vram_gb}G"),
+            )
+        }
+    } else if vram_gb <= 8 {
         (
             "native_60".to_string(),
             format!(
@@ -354,6 +410,8 @@ pub fn detect_hardware() -> HardwareProfile {
         supports_fsr_fg,
         supports_reflex,
         supports_hw_rt,
+        is_amd_edition,
+        amd_arch,
         rec_resolution,
         rec_card_budget,
         rec_safe_budget,
@@ -368,15 +426,33 @@ pub fn detect_hardware() -> HardwareProfile {
     }
 }
 
-/// Safe default env flags for all presets: empty to maximize cross-GPU stability
-/// and prevent DXGI_ERROR_DEVICE_REMOVED on older drivers / non-Blackwell cards.
-pub fn recommended_env_flags(_hw: &HardwareProfile, _enable_rcas: bool) -> BTreeMap<String, String> {
-    BTreeMap::new()
+/// Safe default env flags for all presets:
+/// - Universal edition: empty to maximize cross-GPU stability.
+/// - AMD edition (or detected AMD GPU): enables ONLY CPU-side render-phase recording priority
+///   (`LARP_RECORD_PRIORITY=1`) to cut hitches on AMD without touching risky GPU barriers.
+pub fn recommended_env_flags(hw: &HardwareProfile, _enable_rcas: bool) -> BTreeMap<String, String> {
+    let mut env = BTreeMap::new();
+    if hw.is_amd_edition || hw.gpu_vendor == "amd" {
+        env.insert("LARP_RECORD_PRIORITY".into(), "1".into());
+    }
+    env
 }
 
 /// Optional high-end turbo env bundle (explicitly opted in by advanced users).
 pub fn turbo_env_flags(hw: &HardwareProfile, enable_rcas: bool) -> BTreeMap<String, String> {
     let mut env = BTreeMap::new();
+    if hw.is_amd_edition || hw.gpu_vendor == "amd" {
+        // AMD-safe turbo bundle: strictly excludes NVIDIA-only LARP_HOST_FLOAT and risky barrier hacks
+        for k in [
+            "LARP_RECORD_PRIORITY",
+            "LARP_TEXTURE_AT_CACHE",
+            "LARP_UPLOAD_TAILS",
+            "LARP_STRIPED_SWEEP",
+        ] {
+            env.insert(k.into(), "1".into());
+        }
+        return env;
+    }
     // LARP_HOST_FLOAT leverages NVIDIA fast float intrinsics; only enable on NVIDIA GPUs
     if hw.gpu_vendor == "nvidia" {
         env.insert("LARP_HOST_FLOAT".into(), "1".into());
