@@ -5,6 +5,10 @@ edition = "2024"
 description = "Vice Turbo Launcher — Standalone Rust + WebView2 high-performance launcher for VODKA / LARP"
 license = "GPL-3.0-or-later"
 
+[features]
+default = []
+amd-edition = []
+
 [dependencies]
 tao = "0.34"
 wry = "0.53"
