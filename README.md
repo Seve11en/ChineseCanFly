@@ -9,14 +9,14 @@
 
 > **v1.0.7 全卡通用中文内核 + 动态算帧版**：NVIDIA / AMD / Intel 显卡共用同一个下载链接，无需再区分 N卡/A卡 独立安装包！
 > - **GitHub 最新版直达**：[v1.0.7 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.7) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
-> - **国内高速下载 — 夸克网盘（`ChineseCanFly-v1.0.7-Full-AllInOne.zip` · 383.12 MB · 全卡统一单链接）**：https://pan.quark.cn/s/73fe90df6893 提取码：EUxN （夸克APP口令：`/~4e4e3d3A5E~:/`）
+> - **国内高速下载 — 夸克网盘（`ChineseCanFly-v1.0.7-Full-AllInOne.zip` · 388.04 MB · 全卡统一单链接）**：https://pan.quark.cn/s/858ff636329c 提取码：hS3Y （夸克APP口令：`/~67fb3d3BKA~:/`）
 
 | 版本 | 适用显卡 | 开源网直连下载 | ☁️ 国内高速下载（夸克网盘 · 完整整合包） |
 |---|---|---|---|
-| **🚀 全卡统一新版 (`v1.0.7` · 推荐)** | **NVIDIA / AMD / Intel 全系显卡统一单链接**（内置 VODKA `v0.7.7 x86-64-v3` 全卡通用中文内核，运行时自动隔离 N/A/I 底层库） | [v1.0.7 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.7) · [最新版入口](https://github.com/Seve11en/ChineseCanFly/releases/latest) | [`ChineseCanFly-v1.0.7-Full-AllInOne.zip` (383.12 MB)](https://pan.quark.cn/s/73fe90df6893) · 提取码：`EUxN` · 口令：`/~4e4e3d3A5E~:/` |
+| **🚀 全卡统一新版 (`v1.0.7` · 推荐)** | **NVIDIA / AMD / Intel 全系显卡统一单链接**（内置 VODKA `v0.7.7 x86-64-v3` 全卡通用中文内核，运行时自动隔离 N/A/I 底层库） | [v1.0.7 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.7) · [最新版入口](https://github.com/Seve11en/ChineseCanFly/releases/latest) | [`ChineseCanFly-v1.0.7-Full-AllInOne.zip` (388.04 MB)](https://pan.quark.cn/s/858ff636329c) · 提取码：`hS3Y` · 口令：`/~67fb3d3BKA~:/` |
 
 > **下载选包指引**：
-> - **新用户完整整合包（383.12 MB，含启动器 + `v0.7.7` 中文内核 + 183 着色器 + 全部运行库，N/A/Intel 全卡通用）**：直接通过上方夸克网盘下载 `ChineseCanFly-v1.0.7-Full-AllInOne.zip`（链接：https://pan.quark.cn/s/73fe90df6893 · 提取码：`EUxN` · 口令：`/~4e4e3d3A5E~:/`），解压即玩。
+> - **新用户完整整合包（388.04 MB，含启动器 + `v0.7.7` 中文内核 + 183 着色器 + 全部运行库，N/A/Intel 全卡通用）**：直接通过上方夸克网盘下载 `ChineseCanFly-v1.0.7-Full-AllInOne.zip`（链接：https://pan.quark.cn/s/858ff636329c · 提取码：`hS3Y` · 口令：`/~67fb3d3BKA~:/`），解压即玩。
 > - **老用户一键升核（已有 `v1.0.3 / v1.0.5 / v1.0.6` 完整包，强烈推荐）**：直接在启动器内点击「检查更新」自动在线升级；或下载 [v1.0.7 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.7) 中的 **`ChineseCanFly-v1.0.7-KernelUpdate.zip`（16.7 MB，含新版启动器 + `VODKA v0.7.7` 全卡通用中文内核 + 183 个配套着色器）**，解压覆盖游戏启动器根目录即可（**100% 保留存档、着色器缓存与 MOD**；老版本 `v1.0.3–v1.0.6` 点一键更新会自动更新启动器与 `vodka.exe`，为同步更新 183 个 `shader-replace`，推荐手动下载 `KernelUpdate.zip` 删旧 `shader-replace` 后解压覆盖）。
 > - **仅升级启动器外壳**：下载 **`ChineseCanFly-v1.0.7-LauncherOnly.zip`（1.1 MB）** 覆盖根目录 `中国人能飞启动器.exe`。
 
