@@ -1,30 +1,30 @@
 {
   "universal": {
-    "version": "2.0.6",
-    "tag": "v2.0.6",
-    "name": "中国人能飞 v2.0.6 紧急热修复（彻底修复 Intel / 非 AVX-512 电脑开机弹出 incompatible CPU 报错 + 6 节点并发竞速）",
-    "notes": "修复 Intel 12/13/14代及老款 AMD CPU 打开启动器时因体检调用 znver5 内核导致的 incompatible CPU 弹窗；优先使用通用 AVX2 内核检测 NVIDIA 着色器堆，并为版本选择与配置加载加入 AVX-512 硬防呆拦截；完整保留 v2.0.5 六节点并发竞速与慢速熔断提速",
-    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.6",
-    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.6/ChineseCanFly-v2.0.6-LauncherOnly.zip",
-    "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-RuntimePack.zip",
-    "dlss5_nr_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-DLSS5-NR.zip",
-    "full_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-Full-AllInOne.zip",
+    "version": "2.0.0",
+    "tag": "v2.0.0",
+    "name": "中国人能飞 v2.0.0 正式版（纯 Rust 零失败更新 + Intel/非AVX-512 防弹窗 + 根治闪烁 + 键鼠丝滑 + PS5 DualSense + 运行库/DLSS 5 一键补齐）",
+    "notes": "统一正式版 v2.0.0：纯 Rust 进程内 ZIP 校验与解压（零 PowerShell 依赖 + 抗限流假包），6 节点并发竞速 + 慢速熔断，修复 Intel/非 AVX-512 开机弹窗，集成双架构 PGO 防闪烁/键鼠丝滑/PS5 DualSense 增强内核、NVIDIA 512/1024/2048M 着色器堆三档切换与缺失运行库/DLSS 5 一键补齐",
+    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0",
+    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-LauncherOnly.zip",
+    "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-RuntimePack.zip",
+    "dlss5_nr_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-DLSS5-NR.zip",
+    "full_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-Full-AllInOne.zip",
     "kernel_zip_url": "",
-    "quark_url": "https://pan.quark.cn/s/8b101e4e9f30",
-    "quark_code": "3ZEf"
+    "quark_url": "",
+    "quark_code": ""
   },
   "amd": {
-    "version": "2.0.6",
-    "tag": "v2.0.6",
-    "name": "中国人能飞 v2.0.6 紧急热修复（全卡统一 · Intel/非AVX-512 防弹窗 + 6 节点并发竞速）",
-    "notes": "修复非 AVX-512 处理器体检弹窗问题，完整保留 6 节点并发竞速与慢节点自动熔断提速",
-    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.6",
-    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.6/ChineseCanFly-v2.0.6-LauncherOnly.zip",
-    "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-RuntimePack.zip",
-    "dlss5_nr_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-DLSS5-NR.zip",
-    "full_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.4/ChineseCanFly-v2.0.4-Full-AllInOne.zip",
+    "version": "2.0.0",
+    "tag": "v2.0.0",
+    "name": "中国人能飞 v2.0.0 正式版（全卡统一单链接 · N/A/Intel 自动隔离适配）",
+    "notes": "统一正式版 v2.0.0：全卡统一单链接，纯 Rust 零失败热更新与 6 节点并发竞速，支持缺失运行库一键补齐",
+    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0",
+    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-LauncherOnly.zip",
+    "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-RuntimePack.zip",
+    "dlss5_nr_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-DLSS5-NR.zip",
+    "full_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-Full-AllInOne.zip",
     "kernel_zip_url": "",
-    "quark_url": "https://pan.quark.cn/s/8b101e4e9f30",
-    "quark_code": "3ZEf"
+    "quark_url": "",
+    "quark_code": ""
   }
 }

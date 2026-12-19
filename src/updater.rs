@@ -162,14 +162,96 @@ pub struct UpdateCheckResult {
     pub error: String,
 }
 
-/// Clean up leftover `.exe.old` from a previous self-update on startup.
+/// Clean up leftover `.exe.old` and `_update_tmp_*` staging folders from a previous self-update on startup.
 pub fn cleanup_old_binary() {
     if let Ok(exe) = std::env::current_exe() {
         let old = PathBuf::from(format!("{}.old", exe.to_string_lossy()));
         if old.is_file() {
             let _ = fs::remove_file(&old);
         }
+        if let Some(dir) = exe.parent() {
+            if let Ok(rd) = fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    let name = e.file_name().to_string_lossy().to_string();
+                    if name.starts_with("_update_tmp_") && e.path().is_dir() {
+                        let _ = fs::remove_dir_all(e.path());
+                    }
+                }
+            }
+        }
     }
+}
+
+/// Pure-Rust ZIP integrity check (verifies PK magic + End-of-Central-Directory + entry count > 0).
+/// Rejects truncated streams and HTTP 200 HTML rate-limit/error pages before extraction ever runs.
+pub fn verify_zip_archive(zip_path: &Path) -> Result<usize, String> {
+    let meta = fs::metadata(zip_path).map_err(|e| format!("无法读取压缩包信息: {e}"))?;
+    if meta.len() < 128 {
+        return Err(format!("下载的文件体积异常（仅 {} 字节），可能被镜像站截断或限流", meta.len()));
+    }
+    let mut f = fs::File::open(zip_path).map_err(|e| format!("打开压缩包失败: {e}"))?;
+    let mut magic = [0u8; 4];
+    f.read_exact(&mut magic).map_err(|e| format!("读取压缩包文件头失败: {e}"))?;
+    if &magic[..2] != b"PK" {
+        return Err("下载到的不是有效 ZIP 文件（镜像站可能返回了限流/拦截页面）".into());
+    }
+    drop(f);
+    let f2 = fs::File::open(zip_path).map_err(|e| format!("重新打开压缩包失败: {e}"))?;
+    let archive = zip::ZipArchive::new(f2)
+        .map_err(|e| format!("ZIP 文件不完整或已损坏（校验失败: {e}）"))?;
+    let count = archive.len();
+    if count == 0 {
+        return Err("ZIP 压缩包为空".into());
+    }
+    Ok(count)
+}
+
+/// 100% pure-Rust in-process ZIP extraction (zero PowerShell dependency, native UTF-8 Chinese paths,
+/// Zip-Slip protected, CRC32 verified).
+pub fn extract_zip_native(zip_path: &Path, dst_dir: &Path) -> Result<usize, String> {
+    verify_zip_archive(zip_path)?;
+    let _ = fs::remove_dir_all(dst_dir);
+    fs::create_dir_all(dst_dir).map_err(|e| format!("创建临时解压目录失败: {e}"))?;
+    let f = fs::File::open(zip_path).map_err(|e| format!("打开压缩包失败: {e}"))?;
+    let mut archive = zip::ZipArchive::new(f)
+        .map_err(|e| format!("解析压缩包失败: {e}"))?;
+    let mut extracted = 0usize;
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目 #{i} 失败: {e}"))?;
+        let Some(rel_path) = entry.enclosed_name().map(|p| p.to_path_buf()) else {
+            continue;
+        };
+        let out_path = dst_dir.join(&rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path)
+                .map_err(|e| format!("创建目录失败 {}: {e}", out_path.display()))?;
+            continue;
+        }
+        if let Some(parent) = out_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("创建父目录失败 {}: {e}", parent.display()))?;
+        }
+        if out_path.is_file() {
+            if let Ok(m) = fs::metadata(&out_path) {
+                let mut perms = m.permissions();
+                if perms.readonly() {
+                    perms.set_readonly(false);
+                    let _ = fs::set_permissions(&out_path, perms);
+                }
+            }
+        }
+        let mut out_file = fs::File::create(&out_path)
+            .map_err(|e| format!("写入解压文件失败 {}: {e}", out_path.display()))?;
+        std::io::copy(&mut entry, &mut out_file)
+            .map_err(|e| format!("解压文件内容校验失败 {}: {e}", out_path.display()))?;
+        extracted += 1;
+    }
+    if extracted == 0 {
+        return Err("压缩包内未解压出任何有效文件".into());
+    }
+    Ok(extracted)
 }
 
 pub fn parse_semver(tag: &str) -> (u32, u32, u32) {
@@ -255,41 +337,6 @@ fn curl_get_text(url: &str, timeout_secs: u32) -> Result<String, String> {
         ));
     }
     String::from_utf8(out.stdout).map_err(|e| format!("响应编码无效: {e}"))
-}
-
-fn curl_download_file(url: &str, dest: &Path, timeout_secs: u32) -> Result<(), String> {
-    if let Some(p) = dest.parent() {
-        let _ = fs::create_dir_all(p);
-    }
-    let out = Command::new("curl.exe")
-        .args([
-            "-fSL",
-            "--connect-timeout",
-            "8",
-            "--speed-limit",
-            SLOW_SPEED_LIMIT_BPS,
-            "--speed-time",
-            SLOW_SPEED_TIME_SECS,
-            "--max-time",
-            &timeout_secs.to_string(),
-            "-H",
-            USER_AGENT,
-            "-o",
-            &dest.to_string_lossy(),
-            url,
-        ])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("调用 curl.exe 失败: {e}"))?;
-    if !out.status.success() {
-        let _ = fs::remove_file(dest);
-        return Err(format!(
-            "下载失败 (code={}): {}",
-            out.status.code().unwrap_or(-1),
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(())
 }
 
 fn build_empty_result(channel: &str, gpu_vendor: &str, err: String) -> UpdateCheckResult {
@@ -674,7 +721,15 @@ where
                         && dest.is_file()
                         && fs::metadata(dest).map(|m| m.len()).unwrap_or(0) > 64_000
                     {
-                        return Ok(label.to_string());
+                        let is_zip = dest
+                            .extension()
+                            .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+                        if !is_zip || verify_zip_archive(dest).is_ok() {
+                            return Ok(label.to_string());
+                        }
+                        let _ = fs::remove_file(dest);
+                        last_err = format!("{label} 返回了残缺或非 ZIP 文件，已自动切换下一节点");
+                        break;
                     }
                     let mut err_buf = String::new();
                     if let Some(mut se) = child.stderr.take() {
@@ -739,25 +794,7 @@ fn download_with_mirrors(raw_url: &str, dest: &Path, timeout_secs: u32) -> Resul
 }
 
 fn extract_zip_ps(zip_path: &Path, dst_dir: &Path) -> Result<(), String> {
-    let _ = fs::remove_dir_all(dst_dir);
-    fs::create_dir_all(dst_dir).map_err(|e| format!("创建临时解压目录失败: {e}"))?;
-    let z = zip_path.to_string_lossy().replace('\'', "''");
-    let d = dst_dir.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('{z}', '{d}')"
-    );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("调用解压命令失败: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "解压更新包失败: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(())
+    extract_zip_native(zip_path, dst_dir).map(|_| ())
 }
 
 fn find_file_recursive(dir: &Path, predicate: &dyn Fn(&str) -> bool) -> Option<PathBuf> {
@@ -835,9 +872,15 @@ where
         return Err("该版本未提供自动更新包，请点击「夸克网盘」或「发布页」手动下载".into());
     }
     let cur_exe = std::env::current_exe().map_err(|e| format!("定位当前启动器路径失败: {e}"))?;
-    let staging = std::env::temp_dir().join("ccf_self_update");
-    let _ = fs::remove_dir_all(&staging);
-    fs::create_dir_all(&staging).map_err(|e| format!("创建临时更新目录失败: {e}"))?;
+    // Stage inside the launcher's own whitelisted folder first so AV won't quarantine unsigned EXEs in %TEMP%
+    let preferred_staging = root_dir.join(format!("_update_tmp_{}", std::process::id()));
+    let staging = if fs::create_dir_all(&preferred_staging).is_ok() {
+        preferred_staging
+    } else {
+        let fb = std::env::temp_dir().join(format!("ccf_self_update_{}", std::process::id()));
+        fs::create_dir_all(&fb).map_err(|e| format!("创建临时更新目录失败: {e}"))?;
+        fb
+    };
 
     // 1. Download & verify launcher update (~6.4 MB expected for smooth progress bar)
     let l_zip = staging.join("launcher.zip");
@@ -1101,5 +1144,36 @@ mod tests {
         assert_eq!(ranked[1].1, "Mid");
         assert_eq!(ranked[2].1, "Slow");
         assert_eq!(ranked[3].1, "Dead");
+    }
+
+    #[test]
+    fn verify_zip_archive_rejects_html_and_truncated_files_and_extracts_utf8_natively() {
+        let tmp = std::env::temp_dir().join(format!("ccf_native_zip_test_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        // 1. Reject HTTP 200 HTML rate-limit page disguised as .zip
+        let html_fake = tmp.join("fake_html.zip");
+        fs::write(&html_fake, "<html><body>429 Too Many Requests</body></html>".repeat(50)).unwrap();
+        assert!(verify_zip_archive(&html_fake).is_err());
+
+        // 2. Reject truncated ZIP (starts with PK but missing EOCD)
+        let trunc = tmp.join("trunc.zip");
+        let mut tbytes = vec![0u8; 2048];
+        tbytes[..4].copy_from_slice(b"PK\x03\x04");
+        fs::write(&trunc, &tbytes).unwrap();
+        assert!(verify_zip_archive(&trunc).is_err());
+
+        // 3. Extract bundled v077 shader ZIP natively with zero PowerShell
+        let real_zip = tmp.join("real.zip");
+        fs::write(&real_zip, V077_SHADERS_ZIP).unwrap();
+        let cnt = verify_zip_archive(&real_zip).expect("valid zip must pass verification");
+        assert!(cnt >= 180);
+        let ex_dir = tmp.join("测试 中文目录(1)");
+        let out_cnt = extract_zip_native(&real_zip, &ex_dir).expect("native pure-Rust unzip must succeed");
+        assert!(out_cnt >= 180);
+        assert!(ex_dir.join("6f225b641c5b0708.compute.dxil").is_file());
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

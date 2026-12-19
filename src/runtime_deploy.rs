@@ -760,8 +760,16 @@ where
             match child.try_wait() {
                 Ok(Some(status)) => {
                     done_flag.store(true, Ordering::Relaxed);
-                    if status.success() && dest.is_file() && fs::metadata(dest).map(|m| m.len()).unwrap_or(0) > 100_000 {
-                        return Ok(mirror_label.to_string());
+                    if status.success()
+                        && dest.is_file()
+                        && fs::metadata(dest).map(|m| m.len()).unwrap_or(0) > 100_000
+                    {
+                        if crate::updater::verify_zip_archive(dest).is_ok() {
+                            return Ok(mirror_label.to_string());
+                        }
+                        let _ = fs::remove_file(dest);
+                        last_err = format!("{mirror_label} 返回了残缺或非 ZIP 文件，已自动切换下一节点");
+                        break;
                     }
                     let mut err_buf = String::new();
                     if let Some(mut se) = child.stderr.take() {
@@ -864,90 +872,90 @@ pub fn extract_selected_runtimes_from_zip(
         return Ok(Vec::new());
     }
 
-    let z_esc = zip_path.to_string_lossy().replace('\'', "''");
-    let r_esc = root.to_string_lossy().replace('\'', "''");
-    let dirs_ps = want_dirs
-        .iter()
-        .map(|d| format!("'{}'", d))
-        .collect::<Vec<_>>()
-        .join(",");
-    let sdl_ps = if want_sdl3 { "$true" } else { "$false" };
-    let bind_ps = if want_bindings { "$true" } else { "$false" };
+    crate::updater::verify_zip_archive(zip_path)?;
+    let f = fs::File::open(zip_path).map_err(|e| format!("打开压缩包失败: {e}"))?;
+    let mut archive = zip::ZipArchive::new(f)
+        .map_err(|e| format!("解析压缩包失败: {e}"))?;
+    let mut count = 0usize;
 
-    // Use ZipFile::OpenRead for selective entry extraction: zero temp bloat, never touches saves/mods/engines
-    let script = format!(
-        r#"$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [System.IO.Compression.ZipFile]::OpenRead('{z_esc}')
-$root = '{r_esc}'
-$wantDirs = @({dirs_ps})
-$wantSdl = {sdl_ps}
-$wantBind = {bind_ps}
-$extracted = 0
-try {{
-  foreach ($e in $zip.Entries) {{
-    if ([string]::IsNullOrEmpty($e.Name)) {{ continue }}
-    $norm = $e.FullName.Replace('\', '/').TrimStart('/')
-    $parts = $norm.Split('/')
-    $rel = $null
-    for ($i = 0; $i -lt $parts.Length; $i++) {{
-      $seg = $parts[$i]
-      if ($seg -ieq 'engines' -or $seg -ieq 'mods' -or $seg -ieq 'data' -or $seg -ieq 'cache' -or $seg -ieq 'logs') {{
-        $rel = $null
-        break
-      }}
-      foreach ($wd in $wantDirs) {{
-        if ($seg -ieq $wd -and $i -lt ($parts.Length - 1)) {{
-          $tail = ($parts[$i..($parts.Length - 1)] -join '\')
-          $rel = $tail
-          break
-        }}
-      }}
-      if ($null -ne $rel) {{ break }}
-    }}
-    if ($null -eq $rel) {{
-      $leaf = $parts[$parts.Length - 1]
-      if ($wantSdl -and $leaf -ieq 'SDL3.dll' -and -not ($norm -imatch '(^|/)(engines|mods|data)/')) {{
-        $rel = 'SDL3.dll'
-      }} elseif ($wantBind -and $leaf -ieq 'bindings.ini' -and -not ($norm -imatch '(^|/)(engines|mods|data)/')) {{
-        $rel = 'bindings.ini'
-      }} elseif (($wantDirs -contains 'dlss-nr-compat') -and $leaf -ieq 'nvngx_dlssnr.dll') {{
-        $rel = 'dlss-nr-compat\nvngx_dlssnr.dll'
-      }}
-    }}
-    if ($null -ne $rel) {{
-      $dst = Join-Path $root $rel
-      $parent = Split-Path -Parent $dst
-      if (-not (Test-Path -LiteralPath $parent)) {{ New-Item -ItemType Directory -Path $parent -Force | Out-Null }}
-      if (Test-Path -LiteralPath $dst) {{ Set-ItemProperty -LiteralPath $dst -Name IsReadOnly -Value $false -ErrorAction SilentlyContinue }}
-      [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $true)
-      $extracted++
-    }}
-  }}
-}} finally {{
-  $zip.Dispose()
-}}
-Write-Output "EXTRACTED_COUNT=$extracted"
-"#
-    );
+    for i in 0..archive.len() {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("读取压缩包条目 #{i} 失败: {e}"))?;
+        if entry.is_dir() {
+            continue;
+        }
+        let norm = entry.name().replace('\\', "/");
+        let norm = norm.trim_start_matches('/');
+        if norm.is_empty() || norm.contains("..") {
+            continue;
+        }
+        let parts: Vec<&str> = norm.split('/').filter(|s| !s.is_empty()).collect();
+        if parts.is_empty() {
+            continue;
+        }
 
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("调用选择性解压失败: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "解压运行库失败: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
+        let mut rel: Option<PathBuf> = None;
+        for (idx, seg) in parts.iter().enumerate() {
+            if seg.eq_ignore_ascii_case("engines")
+                || seg.eq_ignore_ascii_case("mods")
+                || seg.eq_ignore_ascii_case("data")
+                || seg.eq_ignore_ascii_case("cache")
+                || seg.eq_ignore_ascii_case("logs")
+            {
+                rel = None;
+                break;
+            }
+            if idx + 1 < parts.len() && want_dirs.iter().any(|wd| seg.eq_ignore_ascii_case(wd)) {
+                let mut pb = PathBuf::new();
+                for p in &parts[idx..] {
+                    pb.push(p);
+                }
+                rel = Some(pb);
+                break;
+            }
+        }
+        if rel.is_none() {
+            let under_protected = parts.iter().any(|seg| {
+                seg.eq_ignore_ascii_case("engines")
+                    || seg.eq_ignore_ascii_case("mods")
+                    || seg.eq_ignore_ascii_case("data")
+            });
+            let leaf = parts[parts.len() - 1];
+            if want_sdl3 && leaf.eq_ignore_ascii_case("SDL3.dll") && !under_protected {
+                rel = Some(PathBuf::from("SDL3.dll"));
+            } else if want_bindings && leaf.eq_ignore_ascii_case("bindings.ini") && !under_protected {
+                rel = Some(PathBuf::from("bindings.ini"));
+            } else if want_dirs.contains(&"dlss-nr-compat")
+                && leaf.eq_ignore_ascii_case("nvngx_dlssnr.dll")
+            {
+                rel = Some(PathBuf::from("dlss-nr-compat").join("nvngx_dlssnr.dll"));
+            }
+        }
+
+        if let Some(rel_pb) = rel {
+            let dst = root.join(rel_pb);
+            if let Some(parent) = dst.parent() {
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("创建目标目录失败 {}: {e}", parent.display()))?;
+            }
+            if dst.is_file() {
+                if let Ok(m) = fs::metadata(&dst) {
+                    let mut perms = m.permissions();
+                    if perms.readonly() {
+                        perms.set_readonly(false);
+                        let _ = fs::set_permissions(&dst, perms);
+                    }
+                }
+            }
+            let mut out_file = fs::File::create(&dst)
+                .map_err(|e| format!("写入运行库文件失败 {}: {e}", dst.display()))?;
+            std::io::copy(&mut entry, &mut out_file)
+                .map_err(|e| format!("解压运行库文件失败 {}: {e}", dst.display()))?;
+            count += 1;
+        }
     }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let count: usize = stdout
-        .lines()
-        .find_map(|l| l.strip_prefix("EXTRACTED_COUNT="))
-        .and_then(|v| v.trim().parse().ok())
-        .unwrap_or(0);
+
     if count == 0 {
         return Err("所选压缩包中未找到目标运行库或 DLSS 5 文件".into());
     }

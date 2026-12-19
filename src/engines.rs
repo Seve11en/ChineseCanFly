@@ -81,15 +81,6 @@ pub const CCF_STAGE1_FALLBACK_TAG: &str = "ccf2-cpu-x3d-baseline-20261218";
 pub const CCF_STAGE1_FALLBACK_SHA256: &str =
     "2CFD2FC420476FBD32317C78F028069879C22C21CEB4D64A12626952D55EB89F";
 
-const GH_MIRRORS: &[&str] = &[
-    "https://edgeone.gh-proxy.com/",
-    "https://gh-proxy.org/",
-    "https://cdn.gh-proxy.com/",
-    "https://hk.gh-proxy.com/",
-    "https://gh-proxy.com/",
-    "",
-];
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionMeta {
     pub engine_id: String,
@@ -613,9 +604,9 @@ pub fn build_adaptive_engine_profile(
             ]);
             let rec = if hw.vram_gb >= 12 { "native_rampage" } else { hw.rec_preset_id.as_str() };
             let label = if version_tag == CCF_V204_ZNVER5_PGO_TAG {
-                "Zen 5 × CCF 2.0 v2.0.4 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+                "Zen 5 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
             } else if version_tag == CCF_V204_ZNVER4_PGO_TAG {
-                "Zen 4 × CCF 2.0 v2.0.4 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+                "Zen 4 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
             } else if version_tag == CCF_STAGE6_UI_TAG {
                 "Zen 4/5 × CCF 2.0 方案A + 自研中文 F9/F10 (ed26574 · 通用 AVX2)".to_string()
             } else {
@@ -873,7 +864,7 @@ pub fn auto_seed_local_ccf_binaries(root: &Path) {
     let candidates: &[(&str, &str, &str, &[&str])] = &[
         (
             CCF_V204_ZNVER5_PGO_TAG,
-            "CCF 2.0 v2.0.4 Zen 5 PGO+Fat-LTO（防树/铁丝网闪烁 · 9800X3D/9950X3D 专享）",
+            "CCF 2.0 v2.0.0 Zen 5 PGO+Fat-LTO（防闪烁 + 键鼠丝滑 + PS5 DualSense · 9800X3D/9950X3D 专享）",
             CCF_V204_ZNVER5_PGO_SHA256,
             &[
                 r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver5-pgo.exe",
@@ -881,7 +872,7 @@ pub fn auto_seed_local_ccf_binaries(root: &Path) {
         ),
         (
             CCF_V204_ZNVER4_PGO_TAG,
-            "CCF 2.0 v2.0.4 Zen 4 PGO+Fat-LTO（防树/铁丝网闪烁 · 7800X3D/7840H 专享）",
+            "CCF 2.0 v2.0.0 Zen 4 PGO+Fat-LTO（防闪烁 + 键鼠丝滑 + PS5 DualSense · 7800X3D/7840H 专享）",
             CCF_V204_ZNVER4_PGO_SHA256,
             &[
                 r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver4-pgo.exe",
@@ -1673,41 +1664,33 @@ fn curl_download(url: &str, dest: &Path, timeout_secs: u32) -> Result<(), String
 
 fn download_with_mirrors(raw_url: &str, dest: &Path) -> Result<String, String> {
     let mut last_err = String::new();
+    let is_zip = dest.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"));
     if raw_url.starts_with("https://github.com/") {
         for (mirror, label) in crate::updater::race_github_mirrors(raw_url) {
             let try_url = format!("{mirror}{raw_url}");
             match curl_download(&try_url, dest, 240) {
-                Ok(()) => return Ok(label.to_string()),
+                Ok(()) => {
+                    if !is_zip || crate::updater::verify_zip_archive(dest).is_ok() {
+                        return Ok(label.to_string());
+                    }
+                    let _ = fs::remove_file(dest);
+                    last_err = format!("{label} 返回了残缺或非 ZIP 文件");
+                }
                 Err(e) => last_err = e,
             }
         }
         Err(format!("所有下载节点均失败: {last_err}"))
     } else {
         curl_download(raw_url, dest, 240)?;
+        if is_zip {
+            crate::updater::verify_zip_archive(dest)?;
+        }
         Ok("上游直连".into())
     }
 }
 
 fn extract_zip(zip_path: &Path, dst_dir: &Path) -> Result<(), String> {
-    let _ = fs::remove_dir_all(dst_dir);
-    fs::create_dir_all(dst_dir).map_err(|e| format!("创建临时解压目录失败: {e}"))?;
-    let z = zip_path.to_string_lossy().replace('\'', "''");
-    let d = dst_dir.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('{z}', '{d}')"
-    );
-    let out = Command::new("powershell")
-        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| format!("调用解压命令失败: {e}"))?;
-    if !out.status.success() {
-        return Err(format!(
-            "解压内核包失败: {}",
-            String::from_utf8_lossy(&out.stderr).trim()
-        ));
-    }
-    Ok(())
+    crate::updater::extract_zip_native(zip_path, dst_dir).map(|_| ())
 }
 
 fn find_recursive_file(dir: &Path, pred: &dyn Fn(&str, u64) -> bool) -> Option<PathBuf> {
@@ -1935,13 +1918,13 @@ pub fn import_local_engine_exe(
     let (tag, disp, expected) = if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_V204_ZNVER5_PGO_SHA256) {
         (
             CCF_V204_ZNVER5_PGO_TAG.to_string(),
-            "CCF 2.0 v2.0.4 Zen 5 PGO+Fat-LTO（防闪烁 · 已验签）".to_string(),
+            "CCF 2.0 v2.0.0 Zen 5 PGO+Fat-LTO（防闪烁 + 键鼠 + DualSense · 已验签）".to_string(),
             CCF_V204_ZNVER5_PGO_SHA256.to_string(),
         )
     } else if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_V204_ZNVER4_PGO_SHA256) {
         (
             CCF_V204_ZNVER4_PGO_TAG.to_string(),
-            "CCF 2.0 v2.0.4 Zen 4 PGO+Fat-LTO（防闪烁 · 已验签）".to_string(),
+            "CCF 2.0 v2.0.0 Zen 4 PGO+Fat-LTO（防闪烁 + 键鼠 + DualSense · 已验签）".to_string(),
             CCF_V204_ZNVER4_PGO_SHA256.to_string(),
         )
     } else if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_STAGE6_UI_SHA256) {
