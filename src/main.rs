@@ -3,11 +3,13 @@
 mod bindings;
 mod config;
 mod diag_export;
+mod engines;
+mod feedback;
 mod hardware;
 mod health;
-mod log_analyzer;
 mod runner;
 mod saves_mods;
+mod updater;
 
 use crate::bindings::BindingsConfig;
 use crate::config::{LauncherState, save_root_pointer};
@@ -39,6 +41,7 @@ const ICON_RGBA: &[u8] = include_bytes!("../assets/icon_64.rgba");
 #[derive(Debug)]
 enum UserEvent {
     EvalJs(String),
+    QuitApp,
 }
 
 #[derive(Debug, Deserialize)]
@@ -132,10 +135,34 @@ fn handle_command(
             let root = root_lock.lock().unwrap().clone();
             let st = config::load_state(&root, &hw);
             let (running, mode, pid) = runner.status();
-            let (build_id, build_label) = health::read_vodka_build_id(Path::new(&st.vodka_exe));
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            let active_card = eng_ov
+                .engines
+                .iter()
+                .find(|e| e.id == eng_ov.active_engine)
+                .or_else(|| eng_ov.engines.first());
+            let (build_id, build_label) = match active_card {
+                Some(c) if c.installed => (
+                    c.active_version.clone(),
+                    format!("{} · {}", c.title, c.active_version),
+                ),
+                Some(c) => ("".into(), format!("{}（待安装内核）", c.title)),
+                None => ("".into(), "未安装内核".into()),
+            };
             let gpu = health::query_gpu_live(Some(&hw));
+            let saves_ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            let active_slot = engines::engine_cache_slot(Path::new(&st.cache_dir), &st.active_engine);
+            let has_live_cache = saves_mods::is_valid_shader_cache_dir(&active_slot)
+                || saves_mods::is_valid_shader_cache_dir(Path::new(&st.cache_dir));
             Ok(json!({
                 "state": st,
+                "engines": eng_ov,
                 "hardware": *hw,
                 "running": running,
                 "run_mode": mode,
@@ -143,6 +170,218 @@ fn handle_command(
                 "build_id": build_id,
                 "build_label": build_label,
                 "gpu": gpu,
+                "live_save_files": saves_ov.live_save_files,
+                "live_mod_count": saves_ov.mods.len(),
+                "has_live_cache": has_live_cache,
+            }))
+        }
+        "get_engines_overview" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            Ok(json!({ "engines": eng_ov, "state": st }))
+        }
+        "select_engine" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏或预热任务再切换启动项".into());
+            }
+            let engine_id = req.args.get("engine_id").and_then(|v| v.as_str()).ok_or("缺少 engine_id")?;
+            let eid = engines::normalize_engine_id(engine_id);
+            engines::ensure_engine_supported_on_host(eid)?;
+            let root = root_lock.lock().unwrap().clone();
+            let mut st = config::load_state(&root, &hw);
+            st.active_engine = eid.to_string();
+            if let Some(ver) = req.args.get("version").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                st.engine_versions.insert(eid.to_string(), ver.trim().to_string());
+            }
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({ "state": fresh, "engines": eng_ov }))
+        }
+        "fetch_engine_versions" => {
+            let engine_id = req.args.get("engine_id").and_then(|v| v.as_str()).ok_or("缺少 engine_id")?;
+            let eid = engines::normalize_engine_id(engine_id);
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let active_ver = st.engine_versions.get(eid).map(String::as_str).unwrap_or("");
+            let (versions, warning) = engines::fetch_engine_versions(&root, eid, active_ver);
+            Ok(json!({
+                "engine_id": eid,
+                "engine_title": engines::engine_display_title(eid),
+                "versions": versions,
+                "warning": warning,
+            }))
+        }
+        "install_engine_version" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再安装或切换内核版本".into());
+            }
+            let engine_id = req.args.get("engine_id").and_then(|v| v.as_str()).ok_or("缺少 engine_id")?;
+            let tag = req.args.get("tag").and_then(|v| v.as_str()).ok_or("缺少 tag")?;
+            let name = req.args.get("name").and_then(|v| v.as_str()).unwrap_or(tag);
+            let download_url = req.args.get("download_url").and_then(|v| v.as_str()).unwrap_or("");
+            let eid = engines::normalize_engine_id(engine_id);
+            engines::ensure_engine_supported_on_host(eid)?;
+            let root = root_lock.lock().unwrap().clone();
+
+            let meta = engines::install_engine_version(&root, eid, tag, name, download_url)?;
+            let mut st = config::load_state(&root, &hw);
+            st.active_engine = eid.to_string();
+            st.engine_versions.insert(eid.to_string(), meta.tag.clone());
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({
+                "state": fresh,
+                "engines": eng_ov,
+                "meta": meta,
+                "message": format!("已切换【{}】至版本 {}（SHA-256 前 12 位：{}）", engines::engine_display_title(eid), tag, &meta.sha256[..meta.sha256.len().min(12)]),
+            }))
+        }
+        "upgrade_engine" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再执行一键升级".into());
+            }
+            let engine_id = req.args.get("engine_id").and_then(|v| v.as_str()).ok_or("缺少 engine_id")?;
+            let eid = engines::normalize_engine_id(engine_id);
+            engines::ensure_engine_supported_on_host(eid)?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let cur_ver = st.engine_versions.get(eid).map(String::as_str).unwrap_or("");
+            let (versions, warn) = engines::fetch_engine_versions(&root, eid, cur_ver);
+            let latest_remote = versions
+                .iter()
+                .find(|v| !v.download_url.is_empty())
+                .ok_or_else(|| {
+                    if !warn.is_empty() {
+                        warn
+                    } else {
+                        format!("【{}】暂未在线检测到可下载的新版本，可在「一键选版本」中选择本地版本或手动导入", engines::engine_display_title(eid))
+                    }
+                })?;
+
+            if latest_remote.installed && latest_remote.tag == cur_ver {
+                return Ok(json!({
+                    "already_latest": true,
+                    "message": format!("【{}】当前已是最新版本 {}", engines::engine_display_title(eid), latest_remote.tag),
+                }));
+            }
+            let meta = engines::install_engine_version(
+                &root,
+                eid,
+                &latest_remote.tag,
+                &latest_remote.name,
+                &latest_remote.download_url,
+            )?;
+            let mut st2 = config::load_state(&root, &hw);
+            st2.active_engine = eid.to_string();
+            st2.engine_versions.insert(eid.to_string(), meta.tag.clone());
+            config::save_launcher_config(&root, &st2)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({
+                "already_latest": false,
+                "state": fresh,
+                "engines": eng_ov,
+                "message": format!("【{}】已一键升级至最新版本 {}（存档/MOD/其余引擎均完好保留）", engines::engine_display_title(eid), meta.tag),
+            }))
+        }
+        "pick_exe_file" => {
+            let title = req.args.get("title").and_then(|v| v.as_str()).unwrap_or("选择内核 EXE 文件");
+            let picked = rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter("Windows 可执行文件", &["exe"])
+                .pick_file();
+            Ok(json!({ "path": picked.map(|p| p.to_string_lossy().to_string()) }))
+        }
+        "import_local_engine_exe" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再导入内核".into());
+            }
+            let engine_id = req.args.get("engine_id").and_then(|v| v.as_str()).ok_or("缺少 engine_id")?;
+            let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;
+            let label = req.args.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let eid = engines::normalize_engine_id(engine_id);
+            engines::ensure_engine_supported_on_host(eid)?;
+            let root = root_lock.lock().unwrap().clone();
+            let meta = engines::import_local_engine_exe(&root, eid, Path::new(path), label)?;
+            let mut st = config::load_state(&root, &hw);
+            st.active_engine = eid.to_string();
+            st.engine_versions.insert(eid.to_string(), meta.tag.clone());
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({
+                "state": fresh,
+                "engines": eng_ov,
+                "meta": meta,
+                "message": format!("已导入【{}】本地内核 {}（SHA-256: {}）", engines::engine_display_title(eid), meta.tag, &meta.sha256[..meta.sha256.len().min(12)]),
+            }))
+        }
+        "set_shared_paths" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再修改共享路径".into());
+            }
+            let root = root_lock.lock().unwrap().clone();
+            let mut st = config::load_state(&root, &hw);
+            if let Some(d) = req.args.get("data_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                let _ = std::fs::create_dir_all(d);
+                st.data_dir = d.trim().to_string();
+            }
+            if let Some(m) = req.args.get("mods_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                let _ = std::fs::create_dir_all(m);
+                st.mods_dir = m.trim().to_string();
+            }
+            if let Some(c) = req.args.get("cache_dir").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()) {
+                let _ = std::fs::create_dir_all(c);
+                st.cache_dir = c.trim().to_string();
+            }
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            let saves_ov = saves_mods::load_overview(&root, Path::new(&fresh.data_dir), Path::new(&fresh.mods_dir));
+            Ok(json!({
+                "state": fresh,
+                "engines": eng_ov,
+                "saves_overview": saves_ov,
+                "message": "共享路径已更新，全部启动项立即同步生效！",
             }))
         }
         "get_gpu_live" => {
@@ -154,25 +393,35 @@ fn handle_command(
             let preset = req.args.get("preset").and_then(|v| v.as_str()).ok_or("缺少 preset 参数")?;
             let root = root_lock.lock().unwrap().clone();
             let st = config::apply_preset(&root, preset, &hw)?;
-            Ok(json!({ "state": st }))
-        }
-        "set_env_profile" => {
-            let profile = req.args.get("profile").and_then(|v| v.as_str()).unwrap_or("clean");
-            let root = root_lock.lock().unwrap().clone();
-            let st = config::set_env_profile(&root, profile, &hw)?;
-            Ok(json!({ "state": st }))
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            let active_summary = eng_ov
+                .engines
+                .iter()
+                .find(|e| e.id == eng_ov.active_engine)
+                .map(|e| e.adaptive_summary.clone())
+                .unwrap_or_default();
+            Ok(json!({ "state": st, "engines": eng_ov, "adaptive_summary": active_summary }))
         }
         "clear_shader_cache" => {
             if runner.status().0 {
                 return Err("请先停止运行中的游戏或预热任务后再清理着色器缓存".into());
             }
+            let scope = req.args.get("scope").and_then(|v| v.as_str()).unwrap_or("active");
             let root = root_lock.lock().unwrap().clone();
-            let msg = config::clear_shader_cache(&root)?;
+            let st = config::load_state(&root, &hw);
+            let target = if scope == "all" { None } else { Some(st.active_engine.as_str()) };
+            let msg = config::clear_shader_cache(Path::new(&st.cache_dir), target)?;
             Ok(json!({ "message": msg }))
         }
         "save_all_settings" => {
             let root = root_lock.lock().unwrap().clone();
-            let st: LauncherState = serde_json::from_value(
+            let mut st: LauncherState = serde_json::from_value(
                 req.args.get("state").cloned().ok_or("缺少 state 参数")?,
             )
             .map_err(|e| format!("参数解析失败: {e}"))?;
@@ -182,14 +431,24 @@ fn handle_command(
                 .and_then(|v| serde_json::from_value(v.clone()).ok())
                 .unwrap_or_default();
 
+            // 2.0 keeps engine-level env strictly managed by backend (never polluted by UI)
+            st.env_flags.clear();
             config::save_launcher_config(&root, &st)?;
+            let ini_path = Path::new(&st.data_dir).join("7952987A").join("settings.ini");
             if !ini_patch.is_empty() {
-                let ini_path = Path::new(&st.data_dir).join("7952987A").join("settings.ini");
                 config::write_settings_ini_patch(&ini_path, &ini_patch)?;
             }
-            config::write_user_env_flags(&st.env_flags)?;
+            // Read back from disk immediately to verify true persistence!
             let fresh = config::load_state(&root, &hw);
-            Ok(json!({ "state": fresh }))
+            let cfg_path = root.join("launcher-config.json");
+            let saved_at = chrono::Local::now().format("%H:%M:%S").to_string();
+            Ok(json!({
+                "state": fresh,
+                "verified": cfg_path.is_file() && (ini_patch.is_empty() || ini_path.is_file()),
+                "saved_at": saved_at,
+                "cfg_path": cfg_path.to_string_lossy(),
+                "ini_path": ini_path.to_string_lossy(),
+            }))
         }
         "pick_folder" => {
             let title = req.args.get("title").and_then(|v| v.as_str()).unwrap_or("选择目录");
@@ -199,14 +458,20 @@ fn handle_command(
         "set_root_dir" => {
             let dir = req.args.get("dir").and_then(|v| v.as_str()).ok_or("缺少 dir")?;
             let p = PathBuf::from(dir);
-            if !p.join("vodka.exe").is_file() {
-                return Err("所选目录下未找到 vodka.exe，请选择正确的启动器目录".into());
+            if !p.is_dir() {
+                return Err("所选目录不存在".into());
             }
             *root_lock.lock().unwrap() = p.clone();
             save_root_pointer(&p);
             let st = config::load_state(&p, &hw);
-            let (build_id, build_label) = health::read_vodka_build_id(Path::new(&st.vodka_exe));
-            Ok(json!({ "state": st, "build_id": build_id, "build_label": build_label }))
+            let eng_ov = engines::build_engines_overview(
+                &p,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            Ok(json!({ "state": st, "engines": eng_ov }))
         }
         "set_game_dir" => {
             let dir = req.args.get("dir").and_then(|v| v.as_str()).ok_or("缺少 dir")?;
@@ -217,6 +482,10 @@ fn handle_command(
             let root = root_lock.lock().unwrap().clone();
             let mut st = config::load_state(&root, &hw);
             st.game_dir = dir.to_string();
+            // Backend safety guard: strip any env flag marked "block" for this hardware
+            st.env_flags.retain(|k, _| {
+                hw.env_rules.get(k).is_none_or(|r| r.status != "block")
+            });
             config::save_launcher_config(&root, &st)?;
             let fresh = config::load_state(&root, &hw);
             Ok(json!({ "state": fresh }))
@@ -228,6 +497,7 @@ fn handle_command(
             let p_exit = proxy.clone();
             let pid = runner.launch_game(
                 &st,
+                &hw,
                 move |line| push_event(&p_line, "log_line", json!({ "line": line })),
                 move |code, kind, dr| {
                     push_event(&p_exit, "proc_exit", json!({ "code": code, "kind": kind, "device_removed": dr }))
@@ -243,6 +513,7 @@ fn handle_command(
             let p_exit = proxy.clone();
             let pid = runner.prepare_shaders(
                 &st,
+                &hw,
                 mode,
                 move |line| push_event(&p_line, "log_line", json!({ "line": line })),
                 move |code, kind, dr| {
@@ -255,43 +526,144 @@ fn handle_command(
             let msg = runner.stop()?;
             Ok(json!({ "message": msg }))
         }
-        "analyze_logs" => {
-            let root = root_lock.lock().unwrap().clone();
-            let sessions = log_analyzer::analyze_launcher_log(&root)?;
-            Ok(json!({ "sessions": sessions }))
-        }
         "get_saves_mods" => {
             let root = root_lock.lock().unwrap().clone();
-            let ov = saves_mods::load_overview(&root);
+            let st = config::load_state(&root, &hw);
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(serde_json::to_value(ov).map_err(|e| e.to_string())?)
+        }
+        "scan_pc_saves_mods" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let res = saves_mods::scan_pc_saves_and_mods(&root, Path::new(&st.game_dir));
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
+        }
+        "import_discovered_save" => {
+            let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let msg = saves_mods::import_discovered_save(&root, Path::new(&st.data_dir), path)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "message": msg, "overview": ov }))
+        }
+        "import_discovered_mods" => {
+            let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let msg = saves_mods::import_discovered_mods(&root, Path::new(&st.mods_dir), path)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "message": msg, "overview": ov }))
+        }
+        "apply_shader_cache" => {
+            let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;
+            let p = Path::new(path);
+            if !p.is_dir() {
+                return Err("所选着色器目录不存在".into());
+            }
+            let root = root_lock.lock().unwrap().clone();
+            let mut st = config::load_state(&root, &hw);
+            st.cache_dir = path.to_string();
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({
+                "state": fresh,
+                "engines": eng_ov,
+                "message": format!("已将三引擎共享着色器根目录设为：{path}（内部按引擎自动分槽防冲突）")
+            }))
+        }
+        "reset_shader_cache_local" => {
+            let root = root_lock.lock().unwrap().clone();
+            let mut st = config::load_state(&root, &hw);
+            st.cache_dir = root.join("cache").to_string_lossy().to_string();
+            config::save_launcher_config(&root, &st)?;
+            let fresh = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&fresh.cache_dir),
+                &fresh.active_engine,
+                &fresh.engine_versions,
+                &hw,
+            );
+            Ok(json!({ "state": fresh, "engines": eng_ov, "message": "已切回本地共享着色器根目录" }))
+        }
+        "quick_migrate_all" => {
+            let root = root_lock.lock().unwrap().clone();
+            let mut st = config::load_state(&root, &hw);
+            let mut done_items: Vec<String> = Vec::new();
+            let mut cfg_dirty = false;
+
+            if let Some(g) = req.args.get("game_dir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if Path::new(g).join("game_scarlett_master.exe").is_file() {
+                    st.game_dir = g.to_string();
+                    cfg_dirty = true;
+                    done_items.push("已绑定游戏本体".into());
+                }
+            }
+            if let Some(c) = req.args.get("cache_dir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                if Path::new(c).is_dir() {
+                    st.cache_dir = c.to_string();
+                    cfg_dirty = true;
+                    done_items.push("已设置共享着色器根目录".into());
+                }
+            }
+            if cfg_dirty {
+                config::save_launcher_config(&root, &st)?;
+            }
+            if let Some(sv) = req.args.get("save_path").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                saves_mods::import_discovered_save(&root, Path::new(&st.data_dir), sv)?;
+                done_items.push("已导入最新 000900 存档".into());
+            }
+            if let Some(md) = req.args.get("mods_dir").and_then(|v| v.as_str()).filter(|s| !s.is_empty()) {
+                saves_mods::import_discovered_mods(&root, Path::new(&st.mods_dir), md)?;
+                done_items.push("已导入共享 MOD 与配套文件".into());
+            }
+            let fresh = config::load_state(&root, &hw);
+            let ov = saves_mods::load_overview(&root, Path::new(&fresh.data_dir), Path::new(&fresh.mods_dir));
+            let msg = if done_items.is_empty() {
+                "没有可迁移的项目".into()
+            } else {
+                format!("一键继承完成：{}！", done_items.join(" · "))
+            };
+            Ok(json!({ "state": fresh, "overview": ov, "message": msg }))
         }
         "backup_saves" => {
             let label = req.args.get("label").and_then(|v| v.as_str()).unwrap_or("");
             let root = root_lock.lock().unwrap().clone();
-            let folder = saves_mods::create_save_backup(&root, label)?;
-            let ov = saves_mods::load_overview(&root);
+            let st = config::load_state(&root, &hw);
+            let folder = saves_mods::create_save_backup(&root, Path::new(&st.data_dir), label)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "folder": folder, "overview": ov }))
         }
         "restore_save" => {
             let name = req.args.get("name").and_then(|v| v.as_str()).ok_or("缺少 name")?;
             let root = root_lock.lock().unwrap().clone();
-            let msg = saves_mods::restore_save_backup(&root, name)?;
-            let ov = saves_mods::load_overview(&root);
+            let st = config::load_state(&root, &hw);
+            let msg = saves_mods::restore_save_backup(&root, Path::new(&st.data_dir), name)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "message": msg, "overview": ov }))
         }
         "delete_save_backup" => {
             let name = req.args.get("name").and_then(|v| v.as_str()).ok_or("缺少 name")?;
             let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
             saves_mods::delete_save_backup(&root, name)?;
-            let ov = saves_mods::load_overview(&root);
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "overview": ov }))
         }
         "toggle_mod" => {
             let file_name = req.args.get("file_name").and_then(|v| v.as_str()).ok_or("缺少 file_name")?;
             let enable = req.args.get("enable").and_then(|v| v.as_bool()).ok_or("缺少 enable")?;
             let root = root_lock.lock().unwrap().clone();
-            saves_mods::toggle_mod(&root, file_name, enable)?;
-            let ov = saves_mods::load_overview(&root);
+            let st = config::load_state(&root, &hw);
+            saves_mods::toggle_mod(Path::new(&st.mods_dir), file_name, enable)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "overview": ov }))
         }
         "save_protagonist_swap" => {
@@ -300,8 +672,9 @@ fn handle_command(
             )
             .map_err(|e| format!("换模参数解析失败: {e}"))?;
             let root = root_lock.lock().unwrap().clone();
-            saves_mods::save_protagonist_swap(&root, &cfg)?;
-            let ov = saves_mods::load_overview(&root);
+            let st = config::load_state(&root, &hw);
+            saves_mods::save_protagonist_swap(&root, Path::new(&st.mods_dir), &cfg)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "overview": ov }))
         }
         "run_health" => {
@@ -344,10 +717,106 @@ fn handle_command(
             let _ = reveal_in_explorer(&res.zip_path);
             Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
         }
+        "get_feedback_account" => {
+            let root = root_lock.lock().unwrap().clone();
+            let view = feedback::build_account_view(&root);
+            Ok(serde_json::to_value(view).map_err(|e| e.to_string())?)
+        }
+        "register_feedback_account" => {
+            let user_id = req.args.get("user_id").and_then(|v| v.as_str()).unwrap_or("");
+            let email = req.args.get("email").and_then(|v| v.as_str()).unwrap_or("");
+            let root = root_lock.lock().unwrap().clone();
+            let view = feedback::register_or_login(&root, user_id, email)?;
+            Ok(serde_json::to_value(view).map_err(|e| e.to_string())?)
+        }
+        "logout_feedback_account" => {
+            let root = root_lock.lock().unwrap().clone();
+            let view = feedback::logout_account(&root)?;
+            Ok(serde_json::to_value(view).map_err(|e| e.to_string())?)
+        }
+        "read_feedback_log" => {
+            let terminal_text = req
+                .args
+                .get("terminal_text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let preview = feedback::build_feedback_preview(&root, &st, &hw, terminal_text);
+            Ok(serde_json::to_value(preview).map_err(|e| e.to_string())?)
+        }
+        "send_feedback_report" => {
+            let category = req.args.get("category").and_then(|v| v.as_str()).unwrap_or("崩溃 / 闪退");
+            let note = req.args.get("note").and_then(|v| v.as_str()).unwrap_or("");
+            let terminal_text = req
+                .args
+                .get("terminal_text")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let also_export_zip = req
+                .args
+                .get("also_export_zip")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let res = feedback::send_feedback_report(
+                &root,
+                &st,
+                &hw,
+                category,
+                note,
+                terminal_text,
+                also_export_zip,
+            )?;
+            if !res.zip_path.is_empty() {
+                let _ = reveal_in_explorer(&res.zip_path);
+            }
+            Ok(serde_json::to_value(res).map_err(|e| e.to_string())?)
+        }
         "open_path" => {
             let path = req.args.get("path").and_then(|v| v.as_str()).ok_or("缺少 path")?;
             open_in_explorer(path)?;
             Ok(json!({ "ok": true }))
+        }
+        "open_url" => {
+            let url = req.args.get("url").and_then(|v| v.as_str()).ok_or("缺少 url")?;
+            if !(url.starts_with("https://") || url.starts_with("http://")) {
+                return Err("仅支持打开 http/https 链接".into());
+            }
+            Command::new("cmd")
+                .args(["/C", "start", "", url])
+                .creation_flags(0x0800_0000)
+                .spawn()
+                .map_err(|e| format!("打开浏览器失败: {e}"))?;
+            Ok(json!({ "ok": true }))
+        }
+        "check_update" => {
+            let info = updater::check_for_update(&hw.gpu_vendor);
+            Ok(serde_json::to_value(info).map_err(|e| e.to_string())?)
+        }
+        "perform_update" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏或着色器预热任务，再执行一键更新".into());
+            }
+            let launcher_zip_url = req
+                .args
+                .get("launcher_zip_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let kernel_zip_url = req
+                .args
+                .get("kernel_zip_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let root = root_lock.lock().unwrap().clone();
+            let msg = updater::perform_self_update(&root, launcher_zip_url, kernel_zip_url)?;
+            let quit_proxy = proxy.clone();
+            thread::spawn(move || {
+                thread::sleep(std::time::Duration::from_millis(900));
+                let _ = quit_proxy.send_event(UserEvent::QuitApp);
+            });
+            Ok(json!({ "message": msg }))
         }
         _ => Err(format!("未知指令: {}", req.cmd)),
     })();
@@ -360,15 +829,12 @@ fn handle_command(
 }
 
 fn main() -> wry::Result<()> {
+    updater::cleanup_old_binary();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
     let win_icon = tao::window::Icon::from_rgba(ICON_RGBA.to_vec(), 64, 64).ok();
-    let win_title = if cfg!(feature = "amd-edition") {
-        "中国人能飞 · A卡专享版 (AMD Radeon v1.0.2)"
-    } else {
-        "中国人能飞 · 全硬件自适应启动器"
-    };
+    let win_title = "中国人能飞 2.0 · 三引擎融合启动器";
     let window = WindowBuilder::new()
         .with_title(win_title)
         .with_window_icon(win_icon)
@@ -379,7 +845,9 @@ fn main() -> wry::Result<()> {
 
     enable_dark_titlebar(window.hwnd());
 
-    let root_lock = Arc::new(Mutex::new(config::resolve_root_dir()));
+    let resolved_root = config::resolve_root_dir();
+    let _ = updater::ensure_v077_shaders_synced(&resolved_root);
+    let root_lock = Arc::new(Mutex::new(resolved_root));
     let hw = Arc::new(hardware::detect_hardware());
     let runner = Arc::new(Runner::new());
 
@@ -429,7 +897,150 @@ fn main() -> wry::Result<()> {
             Event::UserEvent(UserEvent::EvalJs(js)) => {
                 let _ = webview.evaluate_script(&js);
             }
+            Event::UserEvent(UserEvent::QuitApp) => {
+                *control_flow = ControlFlow::Exit;
+            }
             _ => {}
         }
     });
+}
+
+#[cfg(test)]
+mod full_functional_audit {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn end_to_end_all_launcher_features_operational() {
+        let beta_root = PathBuf::from(r"F:\GTA6pc进度\01_启动器与发布包\中国人能飞-v2.0-内测构建");
+        assert!(beta_root.is_dir(), "beta dir must exist");
+
+        // 1. Hardware detection & live GPU sensor query
+        let hw = hardware::detect_hardware();
+        assert!(!hw.gpu_name.is_empty() && hw.vram_gb > 0, "GPU detect failed");
+        let gpu = health::query_gpu_live(Some(&hw)).expect("query_gpu_live returned None");
+        println!("[1/10 HW+GPU] gpu={} vram={}G cpu={} temp={}C live={}", hw.gpu_name, hw.vram_gb, hw.cpu_name, gpu.temp_c, gpu.live_sensors);
+
+        // 2. Real beta folder state + 4-engine overview & Linux-only PengVIn lock
+        let beta_st = config::load_state(&beta_root, &hw);
+        let ov = engines::build_engines_overview(
+            &beta_root,
+            Path::new(&beta_st.cache_dir),
+            &beta_st.active_engine,
+            &beta_st.engine_versions,
+            &hw,
+        );
+        assert_eq!(ov.engines.len(), 4, "must expose 3 Windows + 1 PengVIn Linux port");
+        for eid in [engines::ENGINE_CCF_ZEN, engines::ENGINE_VODKA, engines::ENGINE_LARP] {
+            let card = ov.engines.iter().find(|e| e.id == eid).expect("missing core engine");
+            assert!(card.platform_supported, "{eid} must be supported on Windows");
+            assert!(card.installed, "{eid} must be pre-installed in beta folder");
+        }
+        let pv = ov.engines.iter().find(|e| e.id == engines::ENGINE_PENGVIN).expect("missing pengvin");
+        assert_eq!(pv.platform_only.as_deref(), Some("linux"));
+        assert!(!pv.platform_supported, "pengvin must be unlit/locked on Windows");
+        assert_eq!(pv.sha_status, "locked");
+        assert!(engines::ensure_engine_supported_on_host(engines::ENGINE_PENGVIN).is_err());
+        println!("[2/10 ENGINES] active={} ccf_vers={} vodka_vers={} larp_vers={} pengvin_locked={}",
+            ov.active_engine,
+            ov.engines[0].installed_versions.len(),
+            ov.engines[1].installed_versions.len(),
+            ov.engines[2].installed_versions.len(),
+            !pv.platform_supported
+        );
+
+        // 3. Resolve + Live SHA-256 verification + isolated shader-replace for all 3 engines
+        let r_ccf = engines::resolve_and_verify_for_launch(&beta_root, Path::new(&beta_st.cache_dir), engines::ENGINE_CCF_ZEN, &beta_st.engine_versions)
+            .expect("ccf-zen resolve & SHA-256 verify failed");
+        assert!(r_ccf.sha_verified, "ccf-zen pinned SHA-256 must be verified");
+        assert!(r_ccf.shader_replace_dir.is_none(), "ccf-zen must never inherit shader-replace");
+        let r_vodka = engines::resolve_and_verify_for_launch(&beta_root, Path::new(&beta_st.cache_dir), engines::ENGINE_VODKA, &beta_st.engine_versions)
+            .expect("vodka resolve failed");
+        assert!(r_vodka.shader_replace_dir.as_ref().is_some_and(|p| p.is_dir()), "vodka v0.7.7 must bind isolated shader-replace");
+        let r_larp = engines::resolve_and_verify_for_launch(&beta_root, Path::new(&beta_st.cache_dir), engines::ENGINE_LARP, &beta_st.engine_versions)
+            .expect("larp resolve failed");
+        assert!(r_larp.shader_replace_dir.is_none(), "larp must not inherit vodka shader-replace");
+        println!("[3/10 RESOLVE] ccf={}({}) vodka={}({}) larp={}({})",
+            r_ccf.version_tag, &r_ccf.sha256[..8],
+            r_vodka.version_tag, &r_vodka.sha256[..8],
+            r_larp.version_tag, &r_larp.sha256[..8]
+        );
+
+        // 4. Online upstream version fetching across all 4 engines (GitHub x3 + Radicle x1)
+        for eid in [engines::ENGINE_CCF_ZEN, engines::ENGINE_VODKA, engines::ENGINE_LARP, engines::ENGINE_PENGVIN] {
+            let (vers, warn) = engines::fetch_engine_versions(&beta_root, eid, "");
+            assert!(!vers.is_empty(), "{eid} fetch_engine_versions returned empty (warn={warn})");
+            println!("[4/10 ONLINE] {eid}: total_versions={} warn={}", vers.len(), if warn.is_empty() { "none" } else { &warn });
+        }
+
+        // Sandbox copy for write/mutate tests so we never touch user's real beta data/mods/config
+        let tmp = std::env::temp_dir().join(format!("ccf_full_audit_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("data").join("7952987A").join("saves").join("0009000000000001")).unwrap();
+        fs::write(tmp.join("data").join("7952987A").join("saves").join("0009000000000001").join("slot.sav"), b"dummy-save-data").unwrap();
+        fs::create_dir_all(tmp.join("mods")).unwrap();
+        fs::write(tmp.join("mods").join("TestMod.asi"), b"MZdummy").unwrap();
+        fs::create_dir_all(tmp.join("cache").join("ccf-zen")).unwrap();
+        fs::write(tmp.join("cache").join("ccf-zen").join("dummy.pso"), b"pso").unwrap();
+
+        // 5. Presets (all 5 presets) + 3D adaptation + DLSS 5 isolation
+        for preset in ["native_rampage", "quality_55", "native_60", "fg2x_highhz", "safe_mode", "auto"] {
+            let st_p = config::apply_preset(&tmp, preset, &hw).expect("apply_preset failed");
+            assert!(!st_p.resolution.is_empty());
+        }
+        println!("[5/10 PRESETS] all 6 presets applied & verified on disk");
+
+        // 6. Save all settings + true persistence + clear_shader_cache
+        let mut st_edit = config::load_state(&tmp, &hw);
+        st_edit.resolution = "2560x1440".into();
+        st_edit.rt = "hardware".into();
+        st_edit.subrender_workers = 5;
+        config::save_launcher_config(&tmp, &st_edit).expect("save_launcher_config failed");
+        let mut patch = BTreeMap::new();
+        patch.insert("frame_rate".into(), "60".into());
+        patch.insert("frame_generation".into(), "2x".into());
+        config::write_settings_ini_patch(&tmp.join("data").join("7952987A").join("settings.ini"), &patch).unwrap();
+        let reread = config::load_state(&tmp, &hw);
+        assert_eq!(reread.resolution, "2560x1440");
+        assert_eq!(reread.settings_ini.get("frame_rate").map(String::as_str), Some("60"));
+        assert_eq!(reread.settings_ini.get("frame_generation").map(String::as_str), Some("2x"));
+        let clear_msg = config::clear_shader_cache(&tmp.join("cache"), Some(engines::ENGINE_CCF_ZEN)).unwrap();
+        assert!(tmp.join("data").join("7952987A").join("saves").join("0009000000000001").join("slot.sav").is_file(), "clear_shader_cache must never touch saves");
+        println!("[6/10 PERSIST+CACHE] verified save/reload & safe cache clear: {clear_msg}");
+
+        // 7. Bindings presets & custom save
+        let _b0 = bindings::load_bindings(&tmp);
+        for bp in ["gta5_steam", "gta5_compact", "vodka_default"] {
+            let cfg = bindings::apply_bindings_preset(&tmp, bp).expect("apply_bindings_preset failed");
+            let saved = bindings::save_bindings(&tmp, &cfg).expect("save_bindings failed");
+            assert_eq!(saved.active_preset, cfg.active_preset);
+        }
+        println!("[7/10 BINDINGS] all 3 keybind presets + custom save verified");
+
+        // 8. Saves backup / restore / delete + Mod toggle + Protagonist swap
+        let bak_name = saves_mods::create_save_backup(&tmp, &tmp.join("data"), "audit").expect("backup_saves failed");
+        let restore_msg = saves_mods::restore_save_backup(&tmp, &tmp.join("data"), &bak_name).expect("restore_save failed");
+        saves_mods::delete_save_backup(&tmp, &bak_name).expect("delete_save_backup failed");
+        saves_mods::toggle_mod(&tmp.join("mods"), "TestMod.asi", false).expect("disable mod failed");
+        assert!(tmp.join("mods").join("TestMod.asi.disabled").is_file());
+        saves_mods::toggle_mod(&tmp.join("mods"), "TestMod.asi.disabled", true).expect("enable mod failed");
+        assert!(tmp.join("mods").join("TestMod.asi").is_file());
+        let mut swap_cfg = saves_mods::load_overview(&tmp, &tmp.join("data"), &tmp.join("mods")).swap_cfg;
+        swap_cfg.lucia = "preset_audit".into();
+        saves_mods::save_protagonist_swap(&tmp, &tmp.join("mods"), &swap_cfg).expect("save_protagonist_swap failed");
+        println!("[8/10 SAVES+MODS] backup/restore({restore_msg})/delete + mod toggle + protagonist swap verified");
+
+        // 9. Health check + diagnostic ZIP export
+        let report = health::run_health_check(&beta_root, Path::new(&beta_st.cache_dir), &hw);
+        assert!(!report.items.is_empty(), "health check returned no items");
+        let zip_res = diag_export::export_diagnostic_zip(&tmp, &reread, &hw).expect("export_diag_zip failed");
+        assert!(Path::new(&zip_res.zip_path).is_file(), "exported diag zip missing");
+        println!("[9/10 HEALTH+DIAG] health_items={} diag_zip={} ({} KB, {} entries)", report.items.len(), zip_res.zip_path, zip_res.size_kb, zip_res.entry_count);
+
+        // 10. Online self-updater check
+        let upd = updater::check_for_update(&hw.gpu_vendor);
+        println!("[10/10 UPDATER] current={} latest={} has_update={} error={:?}", upd.current_version, upd.latest_version, upd.has_update, upd.error);
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

@@ -1,5 +1,9 @@
 use crate::config::LauncherState;
-use std::fs::OpenOptions;
+use crate::engines::{self, EngineAdaptiveProfile, ResolvedEngineBinary};
+use crate::hardware::HardwareProfile;
+use serde_json::json;
+use std::collections::BTreeMap;
+use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -14,6 +18,35 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DXGI_DEVICE_REMOVED: i32 = 0x887A_0005_u32 as i32;
 const DXGI_DEVICE_HUNG: i32 = 0x887A_0006_u32 as i32;
 const DXGI_DEVICE_RESET: i32 = 0x887A_0007_u32 as i32;
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetDiskFreeSpaceExW(
+        lp_directory_name: *const u16,
+        lp_free_bytes_available_to_caller: *mut u64,
+        lp_total_number_of_bytes: *mut u64,
+        lp_total_number_of_free_bytes: *mut u64,
+    ) -> i32;
+}
+
+fn free_disk_gb(path: &Path) -> Option<u64> {
+    let dir = if path.exists() {
+        path
+    } else {
+        path.parent().unwrap_or(path)
+    };
+    let mut wide: Vec<u16> = dir.as_os_str().to_string_lossy().encode_utf16().collect();
+    wide.push(0);
+    let mut avail: u64 = 0;
+    let mut total: u64 = 0;
+    let mut free: u64 = 0;
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut avail, &mut total, &mut free) };
+    if ok != 0 {
+        Some(avail / (1024 * 1024 * 1024))
+    } else {
+        None
+    }
+}
 
 fn is_device_removed_line(line: &str) -> bool {
     let low = line.to_ascii_lowercase();
@@ -63,7 +96,13 @@ impl Runner {
         Ok(format!("已向进程 PID {pid} 发送关闭信号"))
     }
 
-    pub fn launch_game<F, G>(&self, st: &LauncherState, on_line: F, on_exit: G) -> Result<u32, String>
+    pub fn launch_game<F, G>(
+        &self,
+        st: &LauncherState,
+        hw: &HardwareProfile,
+        on_line: F,
+        on_exit: G,
+    ) -> Result<u32, String>
     where
         F: Fn(String) + Send + Sync + 'static,
         G: Fn(i32, String, bool) + Send + 'static,
@@ -72,16 +111,22 @@ impl Runner {
             return Err("已有游戏或预热任务正在运行，请先停止".into());
         }
         let root = Path::new(&st.root_dir);
-        let exe = Path::new(&st.vodka_exe);
-        if !exe.is_file() {
-            return Err(format!("找不到内核可执行文件: {}", exe.display()));
-        }
+        let resolved = engines::resolve_and_verify_for_launch(
+            root,
+            Path::new(&st.cache_dir),
+            &st.active_engine,
+            &st.engine_versions,
+        )?;
         let game_exe = Path::new(&st.game_dir).join("game_scarlett_master.exe");
         if !game_exe.is_file() {
             return Err(format!("找不到游戏主程序: {}", game_exe.display()));
         }
+        ensure_shared_mods_visible(root, Path::new(&st.mods_dir));
+        ensure_agility_sdk_visible(root, &resolved.exe_path);
+        let _ = fs::create_dir_all(&st.data_dir);
+        let _ = fs::create_dir_all(&resolved.cache_slot_dir);
 
-        let mut cmd = Command::new(exe);
+        let mut cmd = Command::new(&resolved.exe_path);
         cmd.current_dir(root);
         cmd.args([
             "run",
@@ -101,22 +146,31 @@ impl Runner {
                 cmd.arg(tok);
             }
         }
-        apply_common_env(&mut cmd, st);
+        let adaptive = engines::build_adaptive_engine_profile(
+            hw,
+            &resolved.engine_id,
+            &resolved.version_tag,
+            Some(&resolved.exe_path),
+        );
+        ensure_agility_sdk_visible(root, &resolved.exe_path);
+        let applied_env = apply_common_env(&mut cmd, st, hw, &resolved, &adaptive);
+        write_launch_snapshot(root, st, &resolved, &adaptive, &applied_env, "play");
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let child = cmd.spawn().map_err(|e| format!("启动游戏失败: {e}"))?;
         let pid = child.id();
         *self.active_pid.lock().unwrap() = Some(pid);
-        *self.active_mode.lock().unwrap() = Some("play".into());
+        *self.active_mode.lock().unwrap() = Some(format!("play:{}", resolved.engine_id));
 
         let log_file = root.join("logs").join("launcher.log");
-        self.spawn_io_pump(child, log_file, true, "play".into(), on_line, on_exit);
+        self.spawn_io_pump(child, log_file, true, format!("play:{}@{}", resolved.engine_id, resolved.version_tag), on_line, on_exit);
         Ok(pid)
     }
 
     pub fn prepare_shaders<F, G>(
         &self,
         st: &LauncherState,
+        hw: &HardwareProfile,
         mode: &str,
         on_line: F,
         on_exit: G,
@@ -129,18 +183,28 @@ impl Runner {
             return Err("已有游戏或预热任务正在运行，请先停止".into());
         }
         let root = Path::new(&st.root_dir);
-        let exe = Path::new(&st.vodka_exe);
-        if !exe.is_file() {
-            return Err(format!("找不到内核可执行文件: {}", exe.display()));
-        }
+        let resolved = engines::resolve_and_verify_for_launch(
+            root,
+            Path::new(&st.cache_dir),
+            &st.active_engine,
+            &st.engine_versions,
+        )?;
+        let adaptive = engines::build_adaptive_engine_profile(
+            hw,
+            &resolved.engine_id,
+            &resolved.version_tag,
+            Some(&resolved.exe_path),
+        );
+        ensure_agility_sdk_visible(root, &resolved.exe_path);
         let pm = match mode {
             "balanced" | "fast" => mode,
             _ => "full",
         };
-        let mut cmd = Command::new(exe);
+        let mut cmd = Command::new(&resolved.exe_path);
         cmd.current_dir(root);
         cmd.args(["prepare-shaders", &st.game_dir, "--prepare-mode", pm]);
-        apply_common_env(&mut cmd, st);
+        let applied_env = apply_common_env(&mut cmd, st, hw, &resolved, &adaptive);
+        write_launch_snapshot(root, st, &resolved, &adaptive, &applied_env, &format!("prepare:{pm}"));
         cmd.creation_flags(CREATE_NO_WINDOW);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
@@ -150,7 +214,7 @@ impl Runner {
         *self.active_mode.lock().unwrap() = Some(format!("prepare:{pm}"));
 
         let log_file = root.join("logs").join("prepare-shaders.log");
-        self.spawn_io_pump(child, log_file, false, format!("prepare:{pm}"), on_line, on_exit);
+        self.spawn_io_pump(child, log_file, false, format!("prepare:{pm}:{}", resolved.engine_id), on_line, on_exit);
         Ok(pid)
     }
 
@@ -258,26 +322,191 @@ impl Runner {
     }
 }
 
-fn apply_common_env(cmd: &mut Command, st: &LauncherState) {
-    let root = Path::new(&st.root_dir);
-    cmd.env("LARP_DATA_DIR", &st.data_dir);
-    cmd.env("LARP_CACHE_DIR", &st.cache_dir);
-    let sr = root.join("shader-replace");
-    if sr.is_dir() {
-        cmd.env("LARP_SHADER_REPLACE", &sr);
+/// Ensure custom shared `mods_dir` is visible to all 3 engines running with CWD = `root` (via NTFS junction when outside root).
+fn ensure_shared_mods_visible(root: &Path, mods_dir: &Path) {
+    let _ = fs::create_dir_all(mods_dir);
+    let root_mods = root.join("mods");
+    let same = fs::canonicalize(&root_mods)
+        .ok()
+        .zip(fs::canonicalize(mods_dir).ok())
+        .is_some_and(|(a, b)| a == b);
+    if same {
+        return;
     }
+    if root_mods.exists() {
+        let is_reparse = fs::symlink_metadata(&root_mods)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_reparse {
+            let _ = fs::remove_dir(&root_mods);
+        } else {
+            // Do not destroy an existing non-empty local mods folder automatically
+            return;
+        }
+    }
+    let _ = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &root_mods.to_string_lossy(),
+            &mods_dir.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+/// Ensure D3D12 Agility SDK (`D3D12\D3D12Core.dll`) is visible next to versioned engine EXEs
+/// (`engines/<id>/<tag>/D3D12`), because Windows resolves `D3D12SDKPath = ".\\D3D12\\"` relative
+/// to the executable directory rather than CWD.
+fn ensure_agility_sdk_visible(root: &Path, exe_path: &Path) {
+    let root_d3d12 = root.join("D3D12");
+    if !root_d3d12.join("D3D12Core.dll").is_file() {
+        return;
+    }
+    let Some(exe_dir) = exe_path.parent() else {
+        return;
+    };
+    let same = fs::canonicalize(exe_dir)
+        .ok()
+        .zip(fs::canonicalize(root).ok())
+        .is_some_and(|(a, b)| a == b);
+    if same {
+        return;
+    }
+    let target = exe_dir.join("D3D12");
+    if target.join("D3D12Core.dll").is_file() {
+        return;
+    }
+    if target.exists() {
+        let is_reparse = fs::symlink_metadata(&target)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        if is_reparse {
+            let _ = fs::remove_dir(&target);
+        } else {
+            return;
+        }
+    }
+    let _ = Command::new("cmd")
+        .args([
+            "/C",
+            "mklink",
+            "/J",
+            &target.to_string_lossy(),
+            &root_d3d12.to_string_lossy(),
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+fn write_launch_snapshot(
+    root: &Path,
+    st: &LauncherState,
+    resolved: &ResolvedEngineBinary,
+    adaptive: &EngineAdaptiveProfile,
+    applied_env: &BTreeMap<String, String>,
+    kind: &str,
+) {
+    let logs = root.join("logs");
+    let _ = fs::create_dir_all(&logs);
+    let snap = json!({
+        "timestamp": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+        "launcher_version": crate::updater::APP_VERSION,
+        "kind": kind,
+        "engine_id": resolved.engine_id,
+        "version_tag": resolved.version_tag,
+        "version_family": adaptive.version_family,
+        "adaptive_label": adaptive.profile_label,
+        "exe_path": resolved.exe_path.to_string_lossy(),
+        "sha256": resolved.sha256,
+        "expected_sha256": resolved.expected_sha256,
+        "sha_verified": resolved.sha_verified,
+        "shared_paths": {
+            "game_dir": st.game_dir,
+            "data_dir": st.data_dir,
+            "mods_dir": st.mods_dir,
+            "shader_cache_root": st.cache_dir,
+            "active_shader_slot": resolved.cache_slot_dir.to_string_lossy(),
+            "shader_replace_dir": resolved.shader_replace_dir.as_ref().map(|p| p.to_string_lossy().to_string()),
+        },
+        "effective_env": applied_env,
+    });
+    if let Ok(text) = serde_json::to_string_pretty(&snap) {
+        let _ = fs::write(logs.join("launch_snapshot.json"), text.as_bytes());
+    }
+}
+
+fn set_tracked_env(cmd: &mut Command, map: &mut BTreeMap<String, String>, k: &str, v: impl Into<String>) {
+    let val = v.into();
+    cmd.env(k, &val);
+    map.insert(k.to_string(), val);
+}
+
+fn apply_common_env(
+    cmd: &mut Command,
+    st: &LauncherState,
+    hw: &HardwareProfile,
+    resolved: &ResolvedEngineBinary,
+    adaptive: &EngineAdaptiveProfile,
+) -> BTreeMap<String, String> {
+    let mut tracked = BTreeMap::new();
+    let root = Path::new(&st.root_dir);
+
+    // Step 1 (GPT Stage 5 P0-1 Hygiene): ALWAYS scrub every legacy/experimental env var before applying engine × version profile!
+    for &k in crate::config::LEGACY_SCRUB_ENV_KEYS {
+        cmd.env_remove(k);
+    }
+
+    // Step 2: Bind the 3 shared paths (Saves/Data, MODs, Slotted Shader Cache)
+    set_tracked_env(cmd, &mut tracked, "LARP_DATA_DIR", &st.data_dir);
+    set_tracked_env(cmd, &mut tracked, "LARP_MODS_DIR", &st.mods_dir);
+    set_tracked_env(
+        cmd,
+        &mut tracked,
+        "LARP_CACHE_DIR",
+        resolved.cache_slot_dir.to_string_lossy().to_string(),
+    );
+
+    // Adaptive DirectStorage ZLIB disk cache cap
+    let cap_mb = match free_disk_gb(&resolved.cache_slot_dir) {
+        Some(gb) if gb < 20 => "2048",
+        Some(gb) if gb < 40 => "4096",
+        _ => "8192",
+    };
+    set_tracked_env(cmd, &mut tracked, "LARP_DSTORAGE_ZLIB_CAP_MB", cap_mb);
+
+    // Step 3: Isolated shader-replace per engine × version
+    if adaptive.allows_v077_shader_sync && resolved.exe_path.parent().is_some_and(|p| p == root) {
+        let _ = crate::updater::ensure_v077_shaders_synced(root);
+    }
+    if let Some(ref sr) = resolved.shader_replace_dir {
+        set_tracked_env(cmd, &mut tracked, "LARP_SHADER_REPLACE", sr.to_string_lossy().to_string());
+    } else {
+        cmd.env_remove("LARP_SHADER_REPLACE");
+    }
+
+    // Step 4: Apply 3D adaptive (Hardware × Engine × Version) managed env vars automatically!
+    for (k, v) in &adaptive.managed_env {
+        set_tracked_env(cmd, &mut tracked, k, v.clone());
+    }
+
+    // Step 5: GPU vendor runtime isolation (NVIDIA / AMD / Intel)
     let is_amd_edition = cfg!(feature = "amd-edition");
-    if is_amd_edition {
-        // AMD edition strictly isolates NVIDIA DLSS / Streamline / HostFloat to avoid DXGI hook conflicts
+    let is_amd_gpu = hw.gpu_vendor == "amd";
+    let is_intel_gpu = !is_amd_edition && hw.gpu_vendor == "intel";
+    if is_amd_edition || is_amd_gpu || is_intel_gpu {
         cmd.env_remove("LARP_DLSS_PATH");
         cmd.env_remove("LARP_STREAMLINE_DIR");
         cmd.env_remove("LARP_HOST_FLOAT");
-        // Ensure draw-list translators receive demand priority boost while title waits (cuts hitches on AMD)
-        cmd.env("LARP_THIN_PRIORITY", "demand");
+        cmd.env_remove("LARP_MFG_UNLOCKER");
+        if is_amd_edition || is_amd_gpu {
+            set_tracked_env(cmd, &mut tracked, "LARP_THIN_PRIORITY", "demand");
+        }
         for (k, sub) in [("LARP_FSR_PATH", "fsr"), ("LARP_XESS_PATH", "xess")] {
             let p = root.join(sub);
             if p.is_dir() {
-                cmd.env(k, p);
+                set_tracked_env(cmd, &mut tracked, k, p.to_string_lossy().to_string());
             }
         }
     } else {
@@ -289,24 +518,50 @@ fn apply_common_env(cmd: &mut Command, st: &LauncherState) {
         ] {
             let p = root.join(sub);
             if p.is_dir() {
-                cmd.env(k, p);
+                set_tracked_env(cmd, &mut tracked, k, p.to_string_lossy().to_string());
             }
         }
+        cmd.env_remove("LARP_MFG_UNLOCKER");
     }
-    cmd.env("LARP_SDL_PATH", root);
+
+    set_tracked_env(cmd, &mut tracked, "LARP_SDL_PATH", root.to_string_lossy().to_string());
     let bind = root.join("bindings.ini");
     if bind.is_file() {
-        cmd.env("LARP_MNK_BINDINGS", bind);
+        set_tracked_env(cmd, &mut tracked, "LARP_MNK_BINDINGS", bind.to_string_lossy().to_string());
     }
-    cmd.env("LARP_RESOLUTION", &st.resolution);
-    cmd.env("LARP_RT", &st.rt);
-    cmd.env("LARP_SUBRENDER_WORKERS", st.subrender_workers.to_string());
+    set_tracked_env(cmd, &mut tracked, "LARP_RESOLUTION", &st.resolution);
+    set_tracked_env(cmd, &mut tracked, "LARP_RT", &st.rt);
+    set_tracked_env(cmd, &mut tracked, "LARP_SUBRENDER_WORKERS", st.subrender_workers.to_string());
+    set_tracked_env(cmd, &mut tracked, "LARP_LANG", "zh-CN");
+    set_tracked_env(cmd, &mut tracked, "LARP_LANGUAGE", "zh-CN");
+    set_tracked_env(cmd, &mut tracked, "LARP_OVERLAY_LANG", "zh-CN");
+    let theme = st.overlay_theme.trim();
+    set_tracked_env(
+        cmd,
+        &mut tracked,
+        "LARP_OVERLAY_THEME",
+        if !theme.is_empty() { theme } else { "cyber" },
+    );
+    if resolved.engine_id == engines::ENGINE_CCF_ZEN {
+        set_tracked_env(cmd, &mut tracked, "LARP_OVERLAY_LEGACY", "1");
+    } else {
+        cmd.env_remove("LARP_OVERLAY_LEGACY");
+    }
+    cmd.env_remove("LARP_HDR");
+    cmd.env_remove("LARP_HDR_PAPER_WHITE");
+    if (200..=10000).contains(&st.hdr_max_nits) {
+        set_tracked_env(cmd, &mut tracked, "LARP_HDR_MAX_NITS", st.hdr_max_nits.to_string());
+    } else {
+        cmd.env_remove("LARP_HDR_MAX_NITS");
+    }
     if st.simple_overlay {
-        cmd.env("LARP_SIMPLE_OVERLAY", "1");
+        set_tracked_env(cmd, &mut tracked, "LARP_SIMPLE_OVERLAY", "1");
     } else {
         cmd.env_remove("LARP_SIMPLE_OVERLAY");
     }
-    cmd.env(
+    set_tracked_env(
+        cmd,
+        &mut tracked,
         "LARP_PERF_OVERLAY",
         if st.perf_overlay {
             if st.simple_overlay { "simple" } else { "1" }
@@ -315,44 +570,36 @@ fn apply_common_env(cmd: &mut Command, st: &LauncherState) {
         },
     );
     if !st.allow_tearing {
-        cmd.env("LARP_NO_TEARING", "1");
+        set_tracked_env(cmd, &mut tracked, "LARP_NO_TEARING", "1");
     } else {
         cmd.env_remove("LARP_NO_TEARING");
     }
     if st.vsync {
-        cmd.env("LARP_VSYNC", "1");
+        set_tracked_env(cmd, &mut tracked, "LARP_VSYNC", "1");
     } else {
         cmd.env_remove("LARP_VSYNC");
     }
     if !st.async_compute {
-        cmd.env("LARP_ASYNC_COMPUTE", "0");
+        set_tracked_env(cmd, &mut tracked, "LARP_ASYNC_COMPUTE", "0");
     } else {
         cmd.env_remove("LARP_ASYNC_COMPUTE");
     }
     if !st.ds_triggers {
-        cmd.env("LARP_DS_TRIGGERS", "0");
+        set_tracked_env(cmd, &mut tracked, "LARP_DS_TRIGGERS", "0");
     }
     if !st.ds_haptics {
-        cmd.env("LARP_DS_HAPTICS", "0");
+        set_tracked_env(cmd, &mut tracked, "LARP_DS_HAPTICS", "0");
     }
     if !st.ds_trigger_strength.is_empty() {
-        cmd.env("LARP_DS_TRIGGER_STRENGTH", &st.ds_trigger_strength);
+        set_tracked_env(cmd, &mut tracked, "LARP_DS_TRIGGER_STRENGTH", &st.ds_trigger_strength);
     }
-    // Clear then apply user's managed Turbo env flags cleanly
-    for &k in crate::config::TURBO_ENV_KEYS {
-        if is_amd_edition && k == "LARP_HOST_FLOAT" {
-            cmd.env_remove(k);
-            continue;
-        }
-        match st.env_flags.get(k).map(|s| s.trim()) {
-            Some(v) if !v.is_empty() && v != "0" && v != "off" => {
-                cmd.env(k, v);
-            }
-            _ => {
-                cmd.env_remove(k);
-            }
-        }
+    if !hw.rec_audio_cores.is_empty() {
+        set_tracked_env(cmd, &mut tracked, "LARP_AUDIO_CORES", &hw.rec_audio_cores);
+    } else {
+        cmd.env_remove("LARP_AUDIO_CORES");
     }
+
+    tracked
 }
 
 pub fn strip_ansi(s: &str) -> String {

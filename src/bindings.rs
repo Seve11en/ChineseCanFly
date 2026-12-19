@@ -1,0 +1,362 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub const ACTION_KEYS: &[&str] = &[
+    "MoveUp",
+    "MoveDown",
+    "MoveLeft",
+    "MoveRight",
+    "RT",
+    "LT",
+    "A",
+    "Sprint",
+    "B",
+    "X",
+    "Y",
+    "LB",
+    "RB",
+    "LS",
+    "RS",
+    "Focus",
+    "Menu",
+    "View",
+    "DpadUp",
+    "DpadDown",
+    "DpadLeft",
+    "DpadRight",
+    "Horn",
+    "Handbrake",
+    "Headlights",
+    "QuickThrow",
+    "SwitchShoulder",
+    "Dive",
+    "VehicleAim",
+    "AircraftYawLeft",
+    "AircraftYawRight",
+    "AircraftPitchForward",
+    "AircraftPitchBack",
+    "AircraftGear",
+    "RightStickMouse",
+    "LookUp",
+    "LookDown",
+    "LookLeft",
+    "LookRight",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BindingsConfig {
+    pub exists: bool,
+    pub path: String,
+    pub active_preset: String,
+    pub aim_sensitivity: f32,
+    pub stick_sensitivity: f32,
+    pub invert_y: bool,
+    pub keyboard_driving: bool,
+    pub vehicle_auto_center: String,
+    pub native_actions: bool,
+    pub wheel_weapon_switch: bool,
+    pub auto_pad_layout: bool,
+    pub sprint_mode: String,
+    pub prompts: String,
+    pub keys: BTreeMap<String, String>,
+}
+
+pub fn bindings_path(root: &Path) -> PathBuf {
+    root.join("bindings.ini")
+}
+
+fn default_vodka_keys() -> BTreeMap<String, String> {
+    let mut m = BTreeMap::new();
+    for (k, v) in [
+        ("MoveUp", "W"),
+        ("MoveDown", "S"),
+        ("MoveLeft", "A"),
+        ("MoveRight", "D"),
+        ("Sprint", "none"),
+        ("RT", "Mouse1"),
+        ("LT", "Mouse2"),
+        ("A", "Shift, Enter"),
+        ("B", "R, Backspace"),
+        ("X", "Space, X"),
+        ("Y", "F"),
+        ("LB", "Tab"),
+        ("RB", "Q, Mouse5"),
+        ("LS", "Ctrl"),
+        ("RS", "C, Mouse3"),
+        ("Focus", "CapsLock, Mouse4"),
+        ("Menu", "Esc"),
+        ("View", "V"),
+        ("DpadUp", "Up"),
+        ("DpadDown", "Down"),
+        ("DpadLeft", "Left"),
+        ("DpadRight", "E, Right"),
+        ("Horn", "N"),
+        ("Handbrake", "Space"),
+        ("Headlights", "H"),
+        ("QuickThrow", "G"),
+        ("SwitchShoulder", "X"),
+        ("Dive", "Ctrl"),
+        ("VehicleAim", "Mouse2"),
+        ("AircraftYawLeft", "Q"),
+        ("AircraftYawRight", "E"),
+        ("AircraftPitchForward", "Shift"),
+        ("AircraftPitchBack", "Ctrl"),
+        ("AircraftGear", "G"),
+        ("RightStickMouse", "Alt"),
+        ("LookUp", "I"),
+        ("LookDown", "K"),
+        ("LookLeft", "J"),
+        ("LookRight", "L"),
+    ] {
+        m.insert(k.to_string(), v.to_string());
+    }
+    m
+}
+
+fn preset_keys(preset_id: &str) -> Result<(BTreeMap<String, String>, &'static str), String> {
+    let mut m = default_vodka_keys();
+    match preset_id {
+        // Steam GTA 5 PC Full-Size Classic (E horn, Shift hold auto-sprint, Space jump/handbrake, Q cover, Num8/Num5 flight pitch)
+        "gta5_steam" => {
+            m.insert("Sprint".into(), "Shift".into());
+            m.insert("A".into(), "Shift, Enter".into());
+            m.insert("B".into(), "R, Backspace".into());
+            m.insert("X".into(), "Space".into());
+            m.insert("Y".into(), "F".into());
+            m.insert("LB".into(), "Tab".into());
+            m.insert("RB".into(), "Q, Mouse5".into());
+            m.insert("LS".into(), "Ctrl".into());
+            m.insert("RS".into(), "C, Mouse3".into());
+            m.insert("Focus".into(), "CapsLock, Mouse4".into());
+            m.insert("Horn".into(), "E".into());
+            m.insert("Handbrake".into(), "Space".into());
+            m.insert("Headlights".into(), "H".into());
+            m.insert("QuickThrow".into(), "G".into());
+            m.insert("SwitchShoulder".into(), "X".into());
+            m.insert("Dive".into(), "Ctrl".into());
+            m.insert("VehicleAim".into(), "Mouse2".into());
+            m.insert("AircraftPitchForward".into(), "Num8".into());
+            m.insert("AircraftPitchBack".into(), "Num5".into());
+            m.insert("AircraftYawLeft".into(), "Q".into());
+            m.insert("AircraftYawRight".into(), "E".into());
+            m.insert("AircraftGear".into(), "G".into());
+            Ok((m, "tap"))
+        }
+        // Steam GTA 5 PC Compact / Laptop (87-key / no numpad: Shift/Ctrl flight pitch, E horn, Shift auto-sprint)
+        "gta5_compact" => {
+            m.insert("Sprint".into(), "Shift".into());
+            m.insert("A".into(), "Shift, Enter".into());
+            m.insert("B".into(), "R, Backspace".into());
+            m.insert("X".into(), "Space".into());
+            m.insert("Y".into(), "F".into());
+            m.insert("LB".into(), "Tab".into());
+            m.insert("RB".into(), "Q, Mouse5".into());
+            m.insert("LS".into(), "Ctrl".into());
+            m.insert("RS".into(), "C, Mouse3".into());
+            m.insert("Focus".into(), "CapsLock, Mouse4".into());
+            m.insert("Horn".into(), "E".into());
+            m.insert("Handbrake".into(), "Space".into());
+            m.insert("Headlights".into(), "H".into());
+            m.insert("QuickThrow".into(), "G".into());
+            m.insert("SwitchShoulder".into(), "X".into());
+            m.insert("Dive".into(), "Ctrl".into());
+            m.insert("VehicleAim".into(), "Mouse2".into());
+            m.insert("AircraftPitchForward".into(), "Shift".into());
+            m.insert("AircraftPitchBack".into(), "Ctrl".into());
+            m.insert("AircraftYawLeft".into(), "Q".into());
+            m.insert("AircraftYawRight".into(), "E".into());
+            m.insert("AircraftGear".into(), "G".into());
+            Ok((m, "tap"))
+        }
+        "vodka_default" => Ok((m, "tap")),
+        _ => Err(format!("未知键位预设: {preset_id}")),
+    }
+}
+
+fn detect_preset(keys: &BTreeMap<String, String>) -> String {
+    let horn = keys.get("Horn").map(|s| s.as_str()).unwrap_or("");
+    let sprint = keys.get("Sprint").map(|s| s.as_str()).unwrap_or("");
+    let pitch_f = keys.get("AircraftPitchForward").map(|s| s.as_str()).unwrap_or("");
+    if horn.eq_ignore_ascii_case("E") && sprint.eq_ignore_ascii_case("Shift") && pitch_f.eq_ignore_ascii_case("Num8") {
+        return "gta5_steam".into();
+    }
+    if horn.eq_ignore_ascii_case("E") && sprint.eq_ignore_ascii_case("Shift") && pitch_f.eq_ignore_ascii_case("Shift") {
+        return "gta5_compact".into();
+    }
+    if horn.eq_ignore_ascii_case("N") && sprint.eq_ignore_ascii_case("none") && pitch_f.eq_ignore_ascii_case("Shift") {
+        return "vodka_default".into();
+    }
+    "custom".into()
+}
+
+pub fn load_bindings(root: &Path) -> BindingsConfig {
+    let p = bindings_path(root);
+    let exists = p.is_file();
+    let mut keys = default_vodka_keys();
+
+    let mut aim_sensitivity = 0.0015f32;
+    let mut stick_sensitivity = 0.135f32;
+    let mut invert_y = false;
+    let mut keyboard_driving = true;
+    let mut vehicle_auto_center = "auto".to_string();
+    let mut native_actions = true;
+    let mut wheel_weapon_switch = true;
+    let mut auto_pad_layout = true;
+    let mut sprint_mode = "tap".to_string();
+    let mut prompts = "auto".to_string();
+
+    if let Ok(raw) = fs::read_to_string(&p) {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with(';') {
+                continue;
+            }
+            let Some((k, v)) = trimmed.split_once('=') else { continue };
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "AimSensitivity" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        aim_sensitivity = n;
+                    }
+                }
+                "Sensitivity" => {
+                    if let Ok(n) = val.parse::<f32>() {
+                        stick_sensitivity = n;
+                    }
+                }
+                "InvertY" => invert_y = val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("on"),
+                "KeyboardDriving" => {
+                    keyboard_driving = val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("on")
+                }
+                "VehicleAutoCenter" => vehicle_auto_center = val.to_ascii_lowercase(),
+                "NativeActions" => {
+                    native_actions = val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("on")
+                }
+                "WheelWeaponSwitch" => {
+                    wheel_weapon_switch = val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("on")
+                }
+                "AutoPadLayout" => {
+                    auto_pad_layout = val == "1" || val.eq_ignore_ascii_case("true") || val.eq_ignore_ascii_case("on")
+                }
+                "SprintMode" => sprint_mode = val.to_ascii_lowercase(),
+                "Prompts" => prompts = val.to_ascii_lowercase(),
+                other => {
+                    if let Some(&canon) = ACTION_KEYS.iter().find(|&&ak| ak.eq_ignore_ascii_case(other)) {
+                        keys.insert(canon.to_string(), val.to_string());
+                    }
+                }
+            }
+        }
+    }
+
+    let active_preset = detect_preset(&keys);
+    BindingsConfig {
+        exists,
+        path: p.to_string_lossy().to_string(),
+        active_preset,
+        aim_sensitivity,
+        stick_sensitivity,
+        invert_y,
+        keyboard_driving,
+        vehicle_auto_center,
+        native_actions,
+        wheel_weapon_switch,
+        auto_pad_layout,
+        sprint_mode,
+        prompts,
+        keys,
+    }
+}
+
+pub fn save_bindings(root: &Path, cfg: &BindingsConfig) -> Result<BindingsConfig, String> {
+    let p = bindings_path(root);
+    let b = |v: bool| if v { "1" } else { "0" };
+    let g = |k: &str, def: &'static str| -> &str {
+        cfg.keys
+            .get(k)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(def)
+    };
+
+    let mut out = String::with_capacity(2048);
+    out.push_str("# Save to reload bindings while playing, or use F10 -> Controls.\r\n");
+    out.push_str("# Restart to change Enabled, NativeAim, MenuMouse or prompt icons.\r\n");
+    out.push_str("# Live hotkeys: F5 = on-foot mode, F6 = cursor lock, F8 = auto-center, [/] = AimSensitivity\r\n");
+    out.push_str(&format!("Sensitivity = {:.3}\r\n", cfg.stick_sensitivity.clamp(0.03, 0.50)));
+    out.push_str("NativeAim = 1\r\n");
+    out.push_str(&format!("AimSensitivity = {:.4}\r\n", cfg.aim_sensitivity.clamp(0.0003, 0.0100)));
+    out.push_str(&format!("InvertY = {}\r\n", b(cfg.invert_y)));
+    out.push_str("MenuMouse = 1\r\n");
+    out.push_str(&format!("Prompts = {}\r\n", cfg.prompts));
+    out.push_str("# Set to 0 when your on-foot bindings already match the game controller layout.\r\n");
+    out.push_str(&format!("AutoPadLayout = {}\r\n", b(cfg.auto_pad_layout)));
+    out.push_str(&format!("KeyboardDriving = {}\r\n", b(cfg.keyboard_driving)));
+    out.push_str(&format!("VehicleAutoCenter = {}\r\n", cfg.vehicle_auto_center));
+    out.push_str(&format!("NativeActions = {}\r\n", b(cfg.native_actions)));
+    out.push_str(&format!("WheelWeaponSwitch = {}\r\n", b(cfg.wheel_weapon_switch)));
+    out.push_str(&format!("Headlights = {}\r\n", g("Headlights", "H")));
+    out.push_str(&format!("QuickThrow = {}\r\n", g("QuickThrow", "G")));
+    out.push_str(&format!("SwitchShoulder = {}\r\n", g("SwitchShoulder", "X")));
+    out.push_str(&format!("Dive = {}\r\n", g("Dive", "Ctrl")));
+    out.push_str(&format!("VehicleAim = {}\r\n", g("VehicleAim", "Mouse2")));
+    out.push_str(&format!("Horn = {}\r\n", g("Horn", "E")));
+    out.push_str(&format!("Handbrake = {}\r\n", g("Handbrake", "Space")));
+    out.push_str(&format!("AircraftYawLeft = {}\r\n", g("AircraftYawLeft", "Q")));
+    out.push_str(&format!("AircraftYawRight = {}\r\n", g("AircraftYawRight", "E")));
+    out.push_str(&format!("AircraftPitchForward = {}\r\n", g("AircraftPitchForward", "Num8")));
+    out.push_str(&format!("AircraftPitchBack = {}\r\n", g("AircraftPitchBack", "Num5")));
+    out.push_str(&format!("AircraftGear = {}\r\n", g("AircraftGear", "G")));
+    out.push_str(&format!("Focus = {}\r\n", g("Focus", "CapsLock, Mouse4")));
+    out.push_str(&format!("RightStickMouse = {}\r\n", g("RightStickMouse", "Alt")));
+    out.push_str(&format!("MoveUp = {}\r\n", g("MoveUp", "W")));
+    out.push_str(&format!("MoveDown = {}\r\n", g("MoveDown", "S")));
+    out.push_str(&format!("MoveLeft = {}\r\n", g("MoveLeft", "A")));
+    out.push_str(&format!("MoveRight = {}\r\n", g("MoveRight", "D")));
+    out.push_str(&format!("Sprint = {}\r\n", g("Sprint", "Shift")));
+    out.push_str(&format!("SprintMode = {}\r\n", cfg.sprint_mode));
+    out.push_str(&format!("RT = {}\r\n", g("RT", "Mouse1")));
+    out.push_str(&format!("LT = {}\r\n", g("LT", "Mouse2")));
+    out.push_str(&format!("A = {}\r\n", g("A", "Shift, Enter")));
+    out.push_str(&format!("B = {}\r\n", g("B", "R, Backspace")));
+    out.push_str(&format!("X = {}\r\n", g("X", "Space")));
+    out.push_str(&format!("Y = {}\r\n", g("Y", "F")));
+    out.push_str(&format!("LB = {}\r\n", g("LB", "Tab")));
+    out.push_str(&format!("RB = {}\r\n", g("RB", "Q, Mouse5")));
+    out.push_str(&format!("LS = {}\r\n", g("LS", "Ctrl")));
+    out.push_str(&format!("RS = {}\r\n", g("RS", "C, Mouse3")));
+    out.push_str(&format!("Menu = {}\r\n", g("Menu", "Esc")));
+    out.push_str(&format!("View = {}\r\n", g("View", "V")));
+    out.push_str(&format!("DpadUp = {}\r\n", g("DpadUp", "Up")));
+    out.push_str(&format!("DpadDown = {}\r\n", g("DpadDown", "Down")));
+    out.push_str(&format!("DpadLeft = {}\r\n", g("DpadLeft", "Left")));
+    out.push_str(&format!("DpadRight = {}\r\n", g("DpadRight", "E, Right")));
+    out.push_str(&format!("LookUp = {}\r\n", g("LookUp", "I")));
+    out.push_str(&format!("LookDown = {}\r\n", g("LookDown", "K")));
+    out.push_str(&format!("LookLeft = {}\r\n", g("LookLeft", "J")));
+    out.push_str(&format!("LookRight = {}\r\n", g("LookRight", "L")));
+
+    let tmp = p.with_extension("ini.tmp");
+    fs::write(&tmp, out.as_bytes()).map_err(|e| format!("写入临时键位文件失败: {e}"))?;
+    fs::rename(&tmp, &p).map_err(|e| format!("保存 bindings.ini 失败: {e}"))?;
+    Ok(load_bindings(root))
+}
+
+pub fn apply_bindings_preset(root: &Path, preset_id: &str) -> Result<BindingsConfig, String> {
+    let mut cfg = load_bindings(root);
+    let (keys, sprint_mode) = preset_keys(preset_id)?;
+    cfg.keys = keys;
+    cfg.sprint_mode = sprint_mode.to_string();
+    cfg.keyboard_driving = true;
+    cfg.native_actions = true;
+    cfg.wheel_weapon_switch = true;
+    cfg.auto_pad_layout = true;
+    if preset_id == "gta5_steam" || preset_id == "gta5_compact" {
+        cfg.vehicle_auto_center = "auto".into();
+        cfg.prompts = "keys".into();
+    }
+    save_bindings(root, &cfg)
+}

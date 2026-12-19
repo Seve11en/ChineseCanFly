@@ -1,15 +1,20 @@
-use crate::hardware::{self, HardwareProfile};
+use crate::engines::{self, ENGINE_CCF_ZEN, ENGINE_VODKA};
+use crate::hardware::HardwareProfile;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
-use std::fs;
+use std::collections::{BTreeMap, HashSet};
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use winreg::enums::*;
-use winreg::RegKey;
 
-pub const TURBO_ENV_KEYS: &[&str] = &[
+/// Legacy experimental/turbo keys scrubbed before every launch so no stale env ever bleeds across engines.
+pub const LEGACY_SCRUB_ENV_KEYS: &[&str] = &[
     "LARP_RECORD_PRIORITY",
+    "LARP_ASYNC_CLOSE",
+    "LARP_CBV_SCRATCH_REUSE",
+    "LARP_ALIAS_SHARE",
     "LARP_AMD_GLASS_PREPASS",
+    "LARP_GUARD_MESH_INDIRECT",
     "LARP_HOST_FLOAT",
     "LARP_SUN_TILE_PACK",
     "VODKA_BATCH_DETILE",
@@ -19,14 +24,42 @@ pub const TURBO_ENV_KEYS: &[&str] = &[
     "LARP_STRIPED_SWEEP",
     "LARP_SHADOW_PAD_ELIDE",
     "LARP_SHARPEN_RCAS_TILE",
-    // Guarded / experimental (flagged with warnings in UI)
     "LARP_HEAP_DIRECT",
     "LARP_KEEP_GRAPHICS_PIPELINES",
     "LARP_RT_FAST_TRACE",
+    // Stage 2-4 experimental / telemetry switches (GPT Stage 5 P0-1 hygiene)
+    "LARP_DEEP_BARRIERS",
+    "LARP_COPY_BATCH_BARRIERS",
+    "LARP_HEAP_PASS_CLAIM",
+    "LARP_SHADER_TUNE_JSON",
+    "LARP_CCF_VRS_MODE",
+    "LARP_CCF_RT_FAST_SHADOWS",
+    "LARP_COALESCE_INLINE_PIECES",
+    "LARP_COALESCE_GLOBAL_BARRIERS",
+    "LARP_TRIM_SINGLE_QUEUE_SYNC",
+    "LARP_CARD_TIMES",
+    "LARP_SUBMIT_COUNTERS",
+    "LARP_CAPTURE_FULLRES",
+    "LARP_PIECES_TRACE",
+    "LARP_W32_CBV_REMAT",
+    "LARP_F16_SSA",
+    "LARP_TLAS_OPT",
+    "LARP_INLINE_GFX_PIECES",
+    "LARP_LATE_MOST",
+    "LARP_PRECISE_COPY_WAIT",
+    "LARP_CCF_AA_POLICY",
 ];
 
 fn default_true() -> bool {
     true
+}
+
+fn default_overlay_theme() -> String {
+    "cyber".to_string()
+}
+
+fn default_active_engine() -> String {
+    ENGINE_CCF_ZEN.to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +68,13 @@ pub struct LauncherState {
     pub game_dir: String,
     pub vodka_exe: String,
     pub data_dir: String,
+    #[serde(default)]
+    pub mods_dir: String,
     pub cache_dir: String,
+    #[serde(default = "default_active_engine")]
+    pub active_engine: String,
+    #[serde(default)]
+    pub engine_versions: BTreeMap<String, String>,
     pub has_vodka: bool,
     pub has_game_exe: bool,
     pub console: String,
@@ -55,23 +94,41 @@ pub struct LauncherState {
     pub ds_trigger_strength: String,
     #[serde(default)]
     pub extra_game_args: String,
+    #[serde(default)]
+    pub mfg_unlocker: bool,
+    #[serde(default)]
+    pub has_mfg_unlocker_dll: bool,
+    #[serde(default = "default_overlay_theme")]
+    pub overlay_theme: String,
+    #[serde(default)]
+    pub hdr_max_nits: u32,
+    #[serde(default)]
+    pub has_dlss5_nr_dll: bool,
     pub active_preset: String,
     pub settings_ini: BTreeMap<String, String>,
+    #[serde(default)]
     pub env_flags: BTreeMap<String, String>,
+}
+
+fn looks_like_launcher_root(dir: &Path) -> bool {
+    dir.join("launcher-config.json").is_file()
+        || dir.join("engines").is_dir()
+        || dir.join("vodka.exe").is_file()
+        || dir.join("larp.exe").is_file()
 }
 
 pub fn resolve_root_dir() -> PathBuf {
     // 1. Check next to executable
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            if dir.join("vodka.exe").is_file() {
+            if looks_like_launcher_root(dir) {
                 return dir.to_path_buf();
             }
             // 2. Check saved pointer beside executable
             let ptr = dir.join("vice-turbo-root.txt");
             if let Ok(raw) = fs::read_to_string(&ptr) {
                 let p = PathBuf::from(raw.trim());
-                if p.join("vodka.exe").is_file() {
+                if p.is_dir() && looks_like_launcher_root(&p) {
                     return p;
                 }
             }
@@ -79,11 +136,11 @@ pub fn resolve_root_dir() -> PathBuf {
     }
     // 3. Check current working directory
     if let Ok(cwd) = std::env::current_dir() {
-        if cwd.join("vodka.exe").is_file() {
+        if looks_like_launcher_root(&cwd) {
             return cwd;
         }
     }
-    // 4. Fallback to exe directory cleanly (first-run wizard will guide user)
+    // 4. Fallback to exe directory cleanly
     std::env::current_exe()
         .ok()
         .and_then(|e| e.parent().map(|p| p.to_path_buf()))
@@ -156,7 +213,24 @@ fn section_for_key(k: &str) -> &'static str {
             | "gamma"
             | "sync_interval"
             | "hdr"
+            | "hdr_peak_brightness"
+            | "hdr_black_level"
+            | "hdr_brightness"
+            | "hdr_paper_white"
             | "ray_reconstruction"
+            | "neural_rendering"
+            | "neural_rendering_scale"
+            | "neural_rendering_preset"
+            | "neural_rendering_style"
+            | "neural_rendering_intensity"
+            | "neural_rendering_local_tone"
+            | "neural_rendering_local_structure"
+            | "neural_rendering_skin_structure"
+            | "neural_rendering_auto_mask"
+            | "neural_rendering_ui_correction"
+            | "neural_rendering_color"
+            | "neural_rendering_contrast"
+            | "neural_rendering_exposure"
             | "vignette"
             | "aim_vignette"
             | "dark_edges"
@@ -175,13 +249,45 @@ fn section_for_key(k: &str) -> &'static str {
     "[untested]"
 }
 
+/// Durable file write with flush + sync_all + Windows read-only/AV-lock safe replacement.
+fn durable_write_file(path: &Path, bytes: &[u8], label: &str) -> Result<(), String> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建 {label} 目录失败: {e}"))?;
+    }
+    if let Ok(meta) = fs::metadata(path) {
+        let mut perms = meta.permissions();
+        if perms.readonly() {
+            perms.set_readonly(false);
+            let _ = fs::set_permissions(path, perms);
+        }
+    }
+    let tmp = path.with_extension(format!(
+        "{}.tmp",
+        path.extension().and_then(|s| s.to_str()).unwrap_or("cfg")
+    ));
+    {
+        let mut f = File::create(&tmp).map_err(|e| format!("创建临时 {label} 失败: {e}"))?;
+        f.write_all(bytes).map_err(|e| format!("写入临时 {label} 失败: {e}"))?;
+        f.sync_all().map_err(|e| format!("刷新磁盘 {label} 失败: {e}"))?;
+    }
+    if fs::rename(&tmp, path).is_err() {
+        let _ = fs::remove_file(&tmp);
+        let mut f = File::create(path).map_err(|e| format!("保存 {label} 失败: {e}"))?;
+        f.write_all(bytes).map_err(|e| format!("写入 {label} 失败: {e}"))?;
+        f.sync_all().map_err(|e| format!("同步 {label} 到磁盘失败: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Comment-preserving settings.ini updater. Keys with value "" or "__DELETE__" are removed.
+/// Deduplicates any stale repeated keys so later lines can NEVER override newly saved settings.
 pub fn write_settings_ini_patch(path: &Path, patch: &BTreeMap<String, String>) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败: {e}"))?;
     }
     let existing = fs::read_to_string(path).unwrap_or_else(|_| "[picture]\r\n\r\n[untested]\r\n\r\n[layer]\r\n".into());
     let mut remaining = patch.clone();
+    let mut handled_keys: HashSet<String> = HashSet::new();
     let mut out_lines: Vec<String> = Vec::new();
 
     for line in existing.lines() {
@@ -189,7 +295,12 @@ pub fn write_settings_ini_patch(path: &Path, patch: &BTreeMap<String, String>) -
         if !trimmed.is_empty() && !trimmed.starts_with(';') && !trimmed.starts_with('#') && !trimmed.starts_with('[') {
             if let Some((k, _)) = trimmed.split_once('=') {
                 let key = k.trim();
+                let key_low = key.to_ascii_lowercase();
+                if handled_keys.contains(&key_low) {
+                    continue;
+                }
                 if let Some(new_val) = remaining.remove(key) {
+                    handled_keys.insert(key_low);
                     if !new_val.is_empty() && new_val != "__DELETE__" && new_val != "default" {
                         out_lines.push(format!("{key} = {new_val}"));
                     }
@@ -250,43 +361,18 @@ pub fn write_settings_ini_patch(path: &Path, patch: &BTreeMap<String, String>) -
         out_lines = final_lines;
     }
 
-    let tmp = path.with_extension("ini.tmp");
     let content = out_lines.join("\r\n") + "\r\n";
-    fs::write(&tmp, content.as_bytes()).map_err(|e| format!("写入临时 settings.ini 失败: {e}"))?;
-    fs::rename(&tmp, path).map_err(|e| format!("保存 settings.ini 失败: {e}"))?;
+    durable_write_file(path, content.as_bytes(), "settings.ini")?;
     Ok(())
 }
 
+/// 2.0 launcher manages all kernel environment variables per-process at launch time and never pollutes HKCU\Environment.
 pub fn read_user_env_flags() -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    if let Ok(env_key) = hkcu.open_subkey("Environment") {
-        for &k in TURBO_ENV_KEYS {
-            if let Ok(val) = env_key.get_value::<String, _>(k) {
-                if !val.trim().is_empty() {
-                    map.insert(k.to_string(), val.trim().to_string());
-                }
-            }
-        }
-    }
-    map
+    BTreeMap::new()
 }
 
-pub fn write_user_env_flags(flags: &BTreeMap<String, String>) -> Result<(), String> {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let (env_key, _) = hkcu
-        .create_subkey("Environment")
-        .map_err(|e| format!("无法打开 HKCU\\Environment: {e}"))?;
-    for &k in TURBO_ENV_KEYS {
-        match flags.get(k).map(|s| s.trim()) {
-            Some(v) if !v.is_empty() && v != "0" && v != "off" => {
-                env_key.set_value(k, &v).map_err(|e| format!("写入环境变量 {k} 失败: {e}"))?;
-            }
-            _ => {
-                let _ = env_key.delete_value(k);
-            }
-        }
-    }
+#[allow(dead_code)]
+pub fn write_user_env_flags(_flags: &BTreeMap<String, String>) -> Result<(), String> {
     Ok(())
 }
 
@@ -340,11 +426,93 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
             }
             String::new()
         });
-    // Always bind vodka_exe / data_dir / cache_dir to the active launcher root
-    // so copying/moving a folder never accidentally points to stale paths on another drive.
-    let vodka_exe = root.join("vodka.exe").to_string_lossy().to_string();
-    let data_dir = root.join("data").to_string_lossy().to_string();
-    let cache_dir = root.join("cache").to_string_lossy().to_string();
+    // Shared paths across all 3 engines (MODs, Saves/Data, Slotted Shader Cache Root)
+    let default_data = root.join("data").to_string_lossy().to_string();
+    let data_dir = paths
+        .and_then(|p| p.get("dataDir"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(default_data);
+
+    let default_mods = root.join("mods").to_string_lossy().to_string();
+    let mods_dir = paths
+        .and_then(|p| p.get("modsDir"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(default_mods);
+
+    let default_cache = root.join("cache").to_string_lossy().to_string();
+    let cache_dir = paths
+        .and_then(|p| p.get("cacheDir"))
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .unwrap_or(default_cache);
+
+    let mut engine_versions: BTreeMap<String, String> = raw
+        .get("engines")
+        .and_then(|e| e.get("versions"))
+        .and_then(|v| serde_json::from_value(v.clone()).ok())
+        .unwrap_or_default();
+
+    engines::auto_seed_local_ccf_binaries(root);
+    let saved_active = raw
+        .get("engines")
+        .and_then(|e| e.get("active"))
+        .and_then(|v| v.as_str())
+        .map(engines::normalize_engine_id)
+        .filter(|eid| engines::is_engine_supported_on_host(eid));
+    let active_engine = match saved_active {
+        Some(eid) => eid.to_string(),
+        None => {
+            let (rec_eid, _) = engines::recommend_engine_for_hardware(hw);
+            if engines::is_engine_supported_on_host(rec_eid)
+                && !engines::list_installed_versions(root, rec_eid, "").is_empty()
+            {
+                rec_eid.to_string()
+            } else if !engines::list_installed_versions(root, ENGINE_CCF_ZEN, "").is_empty() {
+                ENGINE_CCF_ZEN.to_string()
+            } else {
+                ENGINE_VODKA.to_string()
+            }
+        }
+    };
+
+    // Ensure selected version defaults cleanly to first installed version for each engine
+    for eid in [
+        ENGINE_CCF_ZEN,
+        ENGINE_VODKA,
+        engines::ENGINE_LARP,
+        engines::ENGINE_PENGVIN,
+    ] {
+        if !engines::is_engine_supported_on_host(eid) {
+            continue;
+        }
+        let cur = engine_versions.get(eid).cloned().unwrap_or_default();
+        let inst = engines::list_installed_versions(root, eid, &cur);
+        if cur.is_empty() || !inst.iter().any(|x| x.tag == cur) {
+            if let Some(first) = inst.first() {
+                engine_versions.insert(eid.to_string(), first.tag.clone());
+            }
+        }
+    }
+
+    let active_inst = engines::list_installed_versions(
+        root,
+        &active_engine,
+        engine_versions.get(&active_engine).map(String::as_str).unwrap_or(""),
+    );
+    let vodka_exe = active_inst
+        .iter()
+        .find(|x| x.is_active)
+        .or_else(|| active_inst.first())
+        .map(|x| x.exe_path.clone())
+        .unwrap_or_else(|| root.join("vodka.exe").to_string_lossy().to_string());
 
     let has_vodka = Path::new(&vodka_exe).is_file();
     let has_game_exe = !game_dir.is_empty() && Path::new(&game_dir).join("game_scarlett_master.exe").is_file();
@@ -389,6 +557,24 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
+    let mfg_unlocker = launch
+        .and_then(|l| l.get("mfgUnlocker"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let has_mfg_unlocker_dll = root.join("mfg").join("MFGUnlocker.dll").is_file()
+        || Path::new(&game_dir).join("bin").join("mfg").join("MFGUnlocker.dll").is_file();
+    let overlay_theme = launch
+        .and_then(|l| l.get("overlayTheme"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("cyber")
+        .to_string();
+    let hdr_max_nits = launch
+        .and_then(|l| l.get("hdrMaxNits"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0) as u32;
+    let has_dlss5_nr_dll = root.join("dlss-nr-compat").join("nvngx_dlssnr.dll").is_file()
+        || root.join("nvngx_dlssnr.dll").is_file();
 
     let ini_path = Path::new(&data_dir).join("7952987A").join("settings.ini");
     let settings_ini = read_settings_ini(&ini_path);
@@ -400,7 +586,10 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         game_dir,
         vodka_exe,
         data_dir,
+        mods_dir,
         cache_dir,
+        active_engine,
+        engine_versions,
         has_vodka,
         has_game_exe,
         console,
@@ -418,6 +607,11 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         ds_haptics,
         ds_trigger_strength,
         extra_game_args,
+        mfg_unlocker,
+        has_mfg_unlocker_dll,
+        overlay_theme,
+        hdr_max_nits,
+        has_dlss5_nr_dll,
         active_preset,
         settings_ini,
         env_flags,
@@ -441,7 +635,22 @@ pub fn save_launcher_config(root: &Path, st: &LauncherState) -> Result<(), Strin
     raw["paths"]["gameDir"] = Value::String(st.game_dir.clone());
     raw["paths"]["larpExe"] = Value::String(st.vodka_exe.clone());
     raw["paths"]["dataDir"] = Value::String(st.data_dir.clone());
+    raw["paths"]["modsDir"] = Value::String(st.mods_dir.clone());
     raw["paths"]["cacheDir"] = Value::String(st.cache_dir.clone());
+
+    if !raw.get("engines").is_some_and(|v| v.is_object()) {
+        raw["engines"] = serde_json::json!({});
+    }
+    let safe_active = {
+        let norm = engines::normalize_engine_id(&st.active_engine);
+        if engines::is_engine_supported_on_host(norm) {
+            norm
+        } else {
+            ENGINE_CCF_ZEN
+        }
+    };
+    raw["engines"]["active"] = Value::String(safe_active.into());
+    raw["engines"]["versions"] = serde_json::to_value(&st.engine_versions).unwrap_or_else(|_| serde_json::json!({}));
 
     raw["launch"]["console"] = Value::String(st.console.clone());
     raw["launch"]["resolution"] = Value::String(st.resolution.clone());
@@ -458,30 +667,43 @@ pub fn save_launcher_config(root: &Path, st: &LauncherState) -> Result<(), Strin
     raw["launch"]["dsHaptics"] = Value::Bool(st.ds_haptics);
     raw["launch"]["dsTriggerStrength"] = Value::String(st.ds_trigger_strength.clone());
     raw["launch"]["extraGameArgs"] = Value::String(st.extra_game_args.clone());
+    raw["launch"]["mfgUnlocker"] = Value::Bool(st.mfg_unlocker);
+    raw["launch"]["overlayTheme"] = Value::String(st.overlay_theme.clone());
+    raw["launch"]["hdrMaxNits"] = Value::Number((st.hdr_max_nits as u64).into());
 
     let pretty = serde_json::to_string_pretty(&raw).map_err(|e| e.to_string())?;
-    let tmp = cfg_path.with_extension("json.tmp");
-    fs::write(&tmp, pretty.as_bytes()).map_err(|e| format!("写入 launcher-config.json 失败: {e}"))?;
-    fs::rename(&tmp, &cfg_path).map_err(|e| format!("保存 launcher-config.json 失败: {e}"))?;
+    durable_write_file(&cfg_path, pretty.as_bytes(), "launcher-config.json")?;
     Ok(())
 }
 
-/// Apply one of 4 hardware-adaptive presets (or "auto" to pick best preset for this PC).
+/// Apply one of 4 presets (or "auto") using 3D adaptation: (Hardware × Active Engine × Active Version).
 pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Result<LauncherState, String> {
+    let mut st = load_state(root, hw);
+    let active_ver = st
+        .engine_versions
+        .get(&st.active_engine)
+        .map(String::as_str)
+        .unwrap_or("");
+    let exe_opt = if st.vodka_exe.is_empty() {
+        None
+    } else {
+        Some(Path::new(&st.vodka_exe))
+    };
+    let adaptive = engines::build_adaptive_engine_profile(hw, &st.active_engine, active_ver, exe_opt);
     let resolved_id = if preset_id == "auto" {
-        hw.rec_preset_id.as_str()
+        adaptive.recommended_preset_id.as_str()
     } else {
         preset_id
     };
-    let mut st = load_state(root, hw);
     let mut ini_patch: BTreeMap<String, String> = BTreeMap::new();
-    let enable_rcas = matches!(resolved_id, "quality_55" | "fg2x_highhz");
-    let env_flags = if resolved_id == "safe_mode" {
-        BTreeMap::new()
+    // Only write DLSS 5 neural_rendering key on engines/versions that support it; strip it on CCF / LARP
+    if adaptive.supports_dlss5 {
+        ini_patch.insert("neural_rendering".into(), "off".into());
     } else {
-        hardware::recommended_env_flags(hw, enable_rcas)
-    };
-
+        ini_patch.insert("neural_rendering".into(), "__DELETE__".into());
+    }
+    ini_patch.insert("frame_rate".into(), "60".into());
+    ini_patch.insert("desired_fps".into(), "60".into());
     // Hardware-adaptive baseline: safe VRAM budget, monitor-matched resolution, vendor-matched upscaler
     st.resolution = hw.rec_resolution.clone();
     st.card_budget = hw.rec_card_budget;
@@ -489,6 +711,9 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
     let upscaler = hw.rec_upscaler.clone();
     let fg_vendor = hw.rec_frame_generator.clone();
     let is_low_vram = hw.vram_gb <= 8;
+    if resolved_id == "safe_mode" || !hw.supports_mfg_unlocker {
+        st.mfg_unlocker = false;
+    }
 
     let secondary_keys = [
         "draw_scale",
@@ -584,9 +809,12 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("map_msaa".into(), "off".into());
         }
         "native_rampage" => {
-            st.subrender_workers = hw.rec_subrender_heavy;
+            st.subrender_workers = hw.rec_subrender_async;
             st.allow_tearing = true;
-            st.async_compute = hw.supports_hw_rt;
+            st.async_compute = hw
+                .option_rules
+                .get("async_compute:on")
+                .is_none_or(|r| r.status != "block");
             for k in secondary_keys {
                 ini_patch.insert(k.into(), "__DELETE__".into());
             }
@@ -596,7 +824,7 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("ray_reconstruction".into(), "off".into());
             ini_patch.insert("frame_generation".into(), "__DELETE__".into());
             ini_patch.insert("frame_generator".into(), fg_vendor);
-            ini_patch.insert("reflex".into(), if hw.supports_reflex { "boost" } else { "off" }.into());
+            ini_patch.insert("reflex".into(), "off".into());
             ini_patch.insert("hdr".into(), "off".into());
             ini_patch.insert("frame_rate".into(), "60".into());
             ini_patch.insert("desired_fps".into(), "60".into());
@@ -620,7 +848,10 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
         "quality_55" => {
             st.subrender_workers = hw.rec_subrender_async;
             st.allow_tearing = true;
-            st.async_compute = hw.supports_hw_rt;
+            st.async_compute = hw
+                .option_rules
+                .get("async_compute:on")
+                .is_none_or(|r| r.status != "block");
             for k in secondary_keys {
                 ini_patch.insert(k.into(), "__DELETE__".into());
             }
@@ -637,14 +868,14 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("desired_fps".into(), "60".into());
             ini_patch.insert("motion_blur".into(), "off".into());
             ini_patch.insert("vignette".into(), "off".into());
-            ini_patch.insert("draw_scale".into(), if is_low_vram { "70%" } else { "80%" }.into());
-            ini_patch.insert("crowd_density".into(), "75%".into());
-            ini_patch.insert("traffic_density".into(), "75%".into());
+            ini_patch.insert("draw_scale".into(), hw.rec_draw_scale.clone());
+            ini_patch.insert("crowd_density".into(), hw.rec_density.clone());
+            ini_patch.insert("traffic_density".into(), hw.rec_density.clone());
             ini_patch.insert("small_cull_threshold".into(), "2".into());
             ini_patch.insert("lod_scale".into(), "0.75".into());
             ini_patch.insert("grass_lod".into(), "0.5".into());
-            ini_patch.insert("hair_gpu_memory_budget".into(), if is_low_vram { "low" } else { "medium" }.into());
-            ini_patch.insert("texture_streaming_quality".into(), if is_low_vram { "low" } else { "medium" }.into());
+            ini_patch.insert("hair_gpu_memory_budget".into(), if is_low_vram || hw.rec_tex_stream == "low" { "low" } else { "medium" }.into());
+            ini_patch.insert("texture_streaming_quality".into(), hw.rec_tex_stream.clone());
             ini_patch.insert("tree_tessellation_enabled".into(), "off".into());
             ini_patch.insert("tree_quality".into(), "medium".into());
             ini_patch.insert("volumetrics_quality".into(), "low".into());
@@ -661,7 +892,10 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
         "native_60" => {
             st.subrender_workers = hw.rec_subrender_async;
             st.allow_tearing = true;
-            st.async_compute = hw.supports_hw_rt;
+            st.async_compute = hw
+                .option_rules
+                .get("async_compute:on")
+                .is_none_or(|r| r.status != "block");
             ini_patch.insert("upscaler".into(), upscaler);
             ini_patch.insert("upscaler_mode".into(), "balanced".into());
             ini_patch.insert("upscaler_sharpening".into(), "off".into());
@@ -676,13 +910,13 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("motion_blur".into(), "off".into());
             ini_patch.insert("vignette".into(), "off".into());
             ini_patch.insert("draw_scale".into(), "60%".into());
-            ini_patch.insert("crowd_density".into(), "65%".into());
-            ini_patch.insert("traffic_density".into(), "65%".into());
+            ini_patch.insert("crowd_density".into(), if hw.rec_density == "60%" { "55%" } else { "65%" }.into());
+            ini_patch.insert("traffic_density".into(), if hw.rec_density == "60%" { "55%" } else { "65%" }.into());
             ini_patch.insert("small_cull_threshold".into(), "4".into());
             ini_patch.insert("lod_scale".into(), "0.5".into());
             ini_patch.insert("grass_lod".into(), "0.5".into());
             ini_patch.insert("hair_gpu_memory_budget".into(), "low".into());
-            ini_patch.insert("texture_streaming_quality".into(), if is_low_vram { "low" } else { "medium" }.into());
+            ini_patch.insert("texture_streaming_quality".into(), hw.rec_tex_stream.clone());
             ini_patch.insert("tree_tessellation_enabled".into(), "off".into());
             ini_patch.insert("tree_quality".into(), "medium".into());
             ini_patch.insert("volumetrics_quality".into(), "low".into());
@@ -718,7 +952,10 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
         "fg2x_highhz" => {
             st.subrender_workers = hw.rec_subrender_async;
             st.allow_tearing = true;
-            st.async_compute = hw.supports_hw_rt;
+            st.async_compute = hw
+                .option_rules
+                .get("async_compute:on")
+                .is_none_or(|r| r.status != "block");
             for k in secondary_keys {
                 ini_patch.insert(k.into(), "__DELETE__".into());
             }
@@ -735,14 +972,14 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("desired_fps".into(), "60".into());
             ini_patch.insert("motion_blur".into(), "off".into());
             ini_patch.insert("vignette".into(), "off".into());
-            ini_patch.insert("draw_scale".into(), if is_low_vram { "70%" } else { "80%" }.into());
-            ini_patch.insert("crowd_density".into(), "75%".into());
-            ini_patch.insert("traffic_density".into(), "75%".into());
+            ini_patch.insert("draw_scale".into(), hw.rec_draw_scale.clone());
+            ini_patch.insert("crowd_density".into(), hw.rec_density.clone());
+            ini_patch.insert("traffic_density".into(), hw.rec_density.clone());
             ini_patch.insert("small_cull_threshold".into(), "2".into());
             ini_patch.insert("lod_scale".into(), "0.75".into());
             ini_patch.insert("grass_lod".into(), "0.5".into());
-            ini_patch.insert("hair_gpu_memory_budget".into(), if is_low_vram { "low" } else { "medium" }.into());
-            ini_patch.insert("texture_streaming_quality".into(), if is_low_vram { "low" } else { "medium" }.into());
+            ini_patch.insert("hair_gpu_memory_budget".into(), if is_low_vram || hw.rec_tex_stream == "low" { "low" } else { "medium" }.into());
+            ini_patch.insert("texture_streaming_quality".into(), hw.rec_tex_stream.clone());
             ini_patch.insert("tree_tessellation_enabled".into(), "off".into());
             ini_patch.insert("tree_quality".into(), "medium".into());
             ini_patch.insert("volumetrics_quality".into(), "low".into());
@@ -759,40 +996,138 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
         _ => return Err(format!("未知预设: {preset_id}")),
     }
 
+    // Engine × Version specific post-preset refinements:
+    match adaptive.version_family.as_str() {
+        "larp-06+" | "larp-05" => {
+            // larp-more-better v0.6.x explicitly recommends tree_tessellation_enabled=off and has no DLSS 5
+            ini_patch.insert("tree_tessellation_enabled".into(), "off".into());
+            ini_patch.insert("neural_rendering".into(), "__DELETE__".into());
+        }
+        "ccf-s5-plana" | "ccf-p0-stable" | "ccf-s1-fallback" => {
+            // CCF 2.0 Zen4/5 native baseline: strip unsupported VODKA DLSS 5 key; keep clean native sharpness
+            ini_patch.insert("neural_rendering".into(), "__DELETE__".into());
+            if resolved_id == "native_rampage" && hw.vram_gb >= 12 {
+                ini_patch.insert("upscaler_mode".into(), "native".into());
+                ini_patch.insert("frame_generation".into(), "__DELETE__".into());
+                st.rt = hw.rec_rt.clone();
+            }
+        }
+        "vodka-legacy" | "pengvin-vk" => {
+            ini_patch.insert("neural_rendering".into(), "__DELETE__".into());
+        }
+        _ => {}
+    }
+
     save_launcher_config(root, &st)?;
     let ini_path = Path::new(&st.data_dir).join("7952987A").join("settings.ini");
     write_settings_ini_patch(&ini_path, &ini_patch)?;
-    write_user_env_flags(&env_flags)?;
     Ok(load_state(root, hw))
 }
 
-pub fn set_env_profile(root: &Path, profile: &str, hw: &HardwareProfile) -> Result<LauncherState, String> {
-    let flags = match profile {
-        "turbo" => hardware::turbo_env_flags(hw, false),
-        _ => BTreeMap::new(),
+/// Safely clear shader cache slot(s) under the shared shader root without ever touching `data` saves or `mods`.
+pub fn clear_shader_cache(shader_root: &Path, engine_id: Option<&str>) -> Result<String, String> {
+    let targets: Vec<(String, PathBuf)> = match engine_id {
+        Some(eid) => {
+            let norm = engines::normalize_engine_id(eid);
+            let mut list = vec![(
+                engines::engine_display_title(norm).into(),
+                engines::engine_cache_slot(shader_root, norm),
+            )];
+            if norm == engines::ENGINE_LARP {
+                list.push(("LARP v0.5 槽".into(), shader_root.join("larp-v05")));
+            }
+            list
+        }
+        None => vec![
+            ("自研 Zen 4/5".into(), engines::engine_cache_slot(shader_root, ENGINE_CCF_ZEN)),
+            ("VODKA".into(), engines::engine_cache_slot(shader_root, ENGINE_VODKA)),
+            ("LARP v0.6+".into(), engines::engine_cache_slot(shader_root, engines::ENGINE_LARP)),
+            ("LARP v0.5".into(), shader_root.join("larp-v05")),
+            ("PengVIn Linux".into(), engines::engine_cache_slot(shader_root, engines::ENGINE_PENGVIN)),
+        ],
     };
-    write_user_env_flags(&flags)?;
-    Ok(load_state(root, hw))
-}
 
-/// Safely clear ONLY the active launcher's `cache` folder without ever touching `data` saves.
-pub fn clear_shader_cache(root: &Path) -> Result<String, String> {
-    let cache_dir = root.join("cache");
-    if !cache_dir.is_dir() {
-        return Ok("当前着色器缓存目录已为空，无需清理（存档未动）".into());
-    }
-    let mut removed = 0usize;
-    let entries = fs::read_dir(&cache_dir).map_err(|e| format!("读取缓存目录失败: {e}"))?;
-    for entry in entries.flatten() {
-        let p = entry.path();
-        let res = if p.is_dir() {
-            fs::remove_dir_all(&p)
-        } else {
-            fs::remove_file(&p)
-        };
-        if res.is_ok() {
-            removed += 1;
+    let mut total_removed = 0usize;
+    let mut cleared_names = Vec::new();
+    for (label, dir) in targets {
+        if !dir.is_dir() {
+            continue;
+        }
+        let mut removed = 0usize;
+        if let Ok(entries) = fs::read_dir(&dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                let res = if p.is_dir() {
+                    fs::remove_dir_all(&p)
+                } else {
+                    fs::remove_file(&p)
+                };
+                if res.is_ok() {
+                    removed += 1;
+                }
+            }
+        }
+        if removed > 0 {
+            total_removed += removed;
+            cleared_names.push(label);
         }
     }
-    Ok(format!("已清空着色器缓存（移除 {removed} 项，data 存档完整保留），建议随后运行着色器预热"))
+
+    if total_removed == 0 {
+        return Ok("目标着色器缓存槽已为空，无需清理（共享存档与 MOD 完整保留）".into());
+    }
+    Ok(format!(
+        "已清空【{}】着色器缓存（移除 {total_removed} 项，共享存档与 MOD 完整保留）",
+        cleared_names.join(" / ")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn save_all_settings_persists_to_disk_and_eliminates_duplicate_ini_keys() {
+        let tmp = std::env::temp_dir().join(format!("ccf_save_persist_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let ini_path = tmp.join("data").join("7952987A").join("settings.ini");
+        fs::create_dir_all(ini_path.parent().unwrap()).unwrap();
+        fs::write(
+            &ini_path,
+            "[picture]\r\nframe_rate = 30\r\nneural_rendering = on\r\n[untested]\r\nframe_rate = 30\r\nneural_rendering = on\r\n",
+        )
+        .unwrap();
+
+        let mut patch = BTreeMap::new();
+        patch.insert("frame_rate".into(), "90".into());
+        patch.insert("neural_rendering".into(), "off".into());
+        patch.insert("upscaler_mode".into(), "quality".into());
+        write_settings_ini_patch(&ini_path, &patch).unwrap();
+
+        let reread = read_settings_ini(&ini_path);
+        assert_eq!(reread.get("frame_rate").map(String::as_str), Some("90"));
+        assert_eq!(reread.get("neural_rendering").map(String::as_str), Some("off"));
+        assert_eq!(reread.get("upscaler_mode").map(String::as_str), Some("quality"));
+
+        let raw = fs::read_to_string(&ini_path).unwrap();
+        assert_eq!(raw.matches("frame_rate =").count(), 1);
+        assert_eq!(raw.matches("neural_rendering =").count(), 1);
+
+        let hw = crate::hardware::detect_hardware();
+        let mut st = load_state(&tmp, &hw);
+        st.resolution = "3840x2160".into();
+        st.rt = "off".into();
+        st.skip_intro = false;
+        save_launcher_config(&tmp, &st).unwrap();
+
+        let reloaded = load_state(&tmp, &hw);
+        assert_eq!(reloaded.resolution, "3840x2160");
+        assert_eq!(reloaded.rt, "off");
+        assert!(!reloaded.skip_intro);
+        assert_eq!(reloaded.settings_ini.get("frame_rate").map(String::as_str), Some("90"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

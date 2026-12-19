@@ -1,24 +1,24 @@
 {
   "universal": {
-    "version": "1.0.5",
-    "tag": "v1.0.5",
-    "name": "中国人能飞 v1.0.5 正式版（通用版 · DLSS 5 + 科技HUD + HDR10 + 30~100 FPS）",
-    "notes": "内置 DLSS 5 神经渲染 + F10 科技感菜单 + HDR10 硬件联动 + 首页 2/3/4 倍插帧与 30~100 FPS 快捷切换",
-    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.5",
-    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v1.0.5/ChineseCanFly-v1.0.5-LauncherOnly.zip",
-    "kernel_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v1.0.5/ChineseCanFly-v1.0.5-KernelUpdate.zip",
-    "quark_url": "https://pan.quark.cn/s/a13eb34e2ed0",
-    "quark_code": "QXG2"
+    "version": "2.0.3",
+    "tag": "v2.0.3",
+    "name": "中国人能飞 v2.0.3 正式版（四端口融合 · 自研 Zen 4/5 原生 2K 方案A + 中文 F9/F10 + 一键日志反馈）",
+    "notes": "四端口多引擎融合（自研 Zen 4/5 方案A + VODKA v0.7.7 + LARP v0.6 + Linux PengVIn 独立端口），原生移植统一中文赛博 F9/F10，三维硬件自适应与免密码一键脱敏日志反馈",
+    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.3",
+    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.3/ChineseCanFly-v2.0.3-LauncherOnly.zip",
+    "kernel_zip_url": "",
+    "quark_url": "https://pan.quark.cn/s/036cea00d315",
+    "quark_code": "VdLM"
   },
   "amd": {
-    "version": "1.0.5",
-    "tag": "v1.0.5-amd",
-    "name": "中国人能飞 v1.0.5 · A卡专享版 (AMD RDNA · 内置 v1.4.1 正式版)",
-    "notes": "同步上游 vodka-rdna v1.4.1 正式版内核 + 首页快捷插帧与 30~100 FPS + HDR10 硬件接口 + 6套浮层主题",
-    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v1.0.5-amd",
-    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v1.0.5-amd/ChineseCanFly-AMD-v1.0.5-LauncherOnly.zip",
-    "kernel_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v1.0.5-amd/ChineseCanFly-AMD-v1.0.5-KernelUpdate.zip",
-    "quark_url": "https://pan.quark.cn/s/40dc2623067d",
-    "quark_code": "ZFh3"
+    "version": "2.0.3",
+    "tag": "v2.0.3",
+    "name": "中国人能飞 v2.0.3 正式版（全卡统一单链接 · N/A/Intel 自动隔离适配）",
+    "notes": "v2.0.3 起全卡统一单链接：运行时自动识别 NVIDIA / AMD / Intel 显卡并隔离对应运行库",
+    "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.3",
+    "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.3/ChineseCanFly-v2.0.3-LauncherOnly.zip",
+    "kernel_zip_url": "",
+    "quark_url": "https://pan.quark.cn/s/036cea00d315",
+    "quark_code": "VdLM"
   }
 }

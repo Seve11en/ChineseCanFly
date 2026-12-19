@@ -3,50 +3,45 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>中国人能飞 · 全硬件自适应启动器</title>
+  <title>中国人能飞 2.0 · 三引擎融合启动器</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div class="bg-orb orb-pink"></div>
-  <div class="bg-orb orb-cyan"></div>
-  <div class="bg-orb orb-gold"></div>
-
   <div class="app-shell">
-    <!-- Sidebar -->
+    <!-- Left Sidebar (5 Clean Modules) -->
     <aside class="sidebar">
       <div class="brand">
         <img src="icon.png" class="brand-logo-img" alt="中国人能飞" />
         <div>
           <div class="brand-title" id="brandTitle">中国人能飞</div>
-          <div class="brand-sub" id="brandSub">全硬件自适应启动器 · v1.0.2</div>
+          <div class="brand-sub" id="brandSub">三引擎融合版 · v2.0.0</div>
         </div>
       </div>
 
       <div class="kernel-pill" id="sidebarKernelBadge">
-        <span class="dot dot-cyan"></span>
+        <span class="dot dot-cyan" id="sidebarKernelDot"></span>
         <span id="sidebarKernelText">正在识别内核...</span>
       </div>
 
       <nav class="nav-list">
         <button class="nav-btn active" data-tab="play">
-          <span class="nav-ico">🚀</span><span>启动与预设</span>
-        </button>
-        <button class="nav-btn" data-tab="analyzer">
-          <span class="nav-ico">📊</span><span>炸街日志分析</span>
+          <span class="nav-ico">▶</span><span>启动与预设</span>
         </button>
         <button class="nav-btn" data-tab="settings">
-          <span class="nav-ico">🎛️</span><span>画质与引擎</span>
+          <span class="nav-ico">⚙</span><span>画质与引擎</span>
         </button>
         <button class="nav-btn" data-tab="bindings">
-          <span class="nav-ico">⌨️</span><span>键位设置</span>
+          <span class="nav-ico">⌨</span><span>键位设置</span>
         </button>
         <button class="nav-btn" data-tab="saves">
-          <span class="nav-ico">💾</span><span>存档与模组</span>
+          <span class="nav-ico">▤</span><span>存档与模组</span>
         </button>
         <button class="nav-btn" data-tab="health">
-          <span class="nav-ico">🩺</span><span>体检与终端</span>
+          <span class="nav-ico">+</span><span>体检与终端</span>
         </button>
       </nav>
+
+      <div class="sidebar-spacer"></div>
 
       <div class="gpu-mini" id="gpuMiniCard">
         <div class="gpu-mini-head">
@@ -61,44 +56,71 @@
       </div>
 
       <div class="sidebar-foot">
-        <span>开源兼容层 (GPL-3.0)</span>
-        <button class="link-btn" id="btnPickRoot">切换目录</button>
+        <button class="link-btn" id="btnCheckUpdate">启动器更新</button>
+        <button class="link-btn" id="btnPickRoot">工作目录</button>
       </div>
     </aside>
 
-    <!-- Main Content -->
+    <!-- Main Workspace -->
     <main class="main-area">
-      <!-- TAB 1: PLAY & PRESETS -->
+      <!-- ==================== TAB 1: PLAY & ENGINES ==================== -->
       <section class="tab-panel active" id="tab-play">
-        <div class="setup-banner hidden" id="setupBanner">
-          <div>
-            <strong>首次使用路径引导</strong>
-            <div class="muted" id="setupBannerDesc">请先指定核心运行器目录或游戏本体目录（仅需设置一次）</div>
+        <!-- Contextual Alerts (Only shown when actionable) -->
+        <div class="alert-bar alert-green hidden" id="updateBanner">
+          <div class="alert-text">
+            <strong id="updateBannerTitle">发现启动器新版本</strong>
+            <span class="muted" id="updateBannerDesc">无损热更新，不触碰共享存档、MOD 与着色器缓存。</span>
           </div>
-          <div class="head-actions">
-            <button class="btn-primary btn-sm" id="btnSetupVodka">选择核心目录</button>
-            <button class="btn-ghost btn-sm" id="btnSetupGame">选择游戏本体目录</button>
+          <div class="btn-row">
+            <button class="btn-safe btn-sm" id="btnDoAutoUpdate">一键更新</button>
+            <button class="btn-ghost btn-sm hidden" id="btnOpenQuark">夸克网盘</button>
+            <button class="btn-ghost btn-sm" id="btnOpenReleasePage">发布页</button>
+            <button class="link-btn" id="btnUpdateDismiss">稍后</button>
           </div>
         </div>
 
-        <div class="crash-banner hidden" id="crashBanner">
-          <div>
-            <strong>🛡️ 检测到显卡驱动重置崩溃（Device Removed）</strong>
-            <div class="muted" id="crashBannerDesc">常见原因：显卡驱动过旧、显存预算偏紧、异步计算/光追不兼容，或覆盖安装残留了旧着色器缓存。建议先点右侧「一键防崩溃安全模式」或「清空缓存（不删存档）」。</div>
+        <div class="alert-bar alert-warn hidden" id="setupBanner">
+          <div class="alert-text">
+            <strong>首次使用路径引导</strong>
+            <span class="muted" id="setupBannerDesc">请先指定游戏本体目录（仅需设置一次，支持全盘自动识别）</span>
           </div>
-          <div class="head-actions">
-            <button class="btn-safe btn-sm" id="btnCrashSafe">🛡️ 一键防崩溃安全模式</button>
-            <button class="btn-ghost btn-sm" id="btnCrashClearCache">🧹 清空缓存（保存档）</button>
-            <button class="btn-primary btn-sm" id="btnCrashExportDiag">📦 导出脱敏排障包</button>
+          <div class="btn-row">
+            <button class="btn-primary btn-sm" id="btnSetupGame">选择游戏本体目录</button>
+            <button class="btn-ghost btn-sm" id="btnSetupAutoScan">全盘自动识别</button>
+          </div>
+        </div>
+
+        <div class="alert-bar alert-danger hidden" id="crashBanner">
+          <div class="alert-text">
+            <strong>检测到显卡驱动重置（Device Removed）</strong>
+            <span class="muted">建议先尝试「防崩溃安全模式」或「清空当前引擎缓存（保存档）」。</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-safe btn-sm" id="btnCrashSafe">安全模式</button>
+            <button class="btn-ghost btn-sm" id="btnCrashClearCache">清当前缓存</button>
+            <button class="btn-primary btn-sm" id="btnCrashExportDiag">导出排障包</button>
             <button class="link-btn" id="btnCrashDismiss">关闭</button>
           </div>
         </div>
 
+        <div class="alert-bar alert-info hidden" id="noSaveBanner">
+          <div class="alert-text">
+            <strong id="noSaveBannerTitle">正在跨盘识别游戏本体、存档、MOD 与着色器...</strong>
+            <span class="muted" id="noSaveBannerDesc">识别完成后可一键继承到三引擎共享路径。</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-safe btn-sm hidden" id="btnQuickMigrateAll">一键继承资产</button>
+            <button class="btn-ghost btn-sm" id="btnHomeScanSaves">查看详情</button>
+            <button class="link-btn" id="btnNoSaveDismiss">收起</button>
+          </div>
+        </div>
+
+        <!-- Hero Launch Card -->
         <div class="hero-card">
           <div class="hero-left">
-            <div class="hero-kicker" id="heroKicker">全硬件自适应 · 中文极速启动平台</div>
+            <div class="hero-kicker" id="heroKicker">三引擎融合 · 共享存档 / MOD / 分槽着色器 · SHA-256 强校验</div>
             <h1 class="hero-title" id="heroTitle">中国人能飞 启动台</h1>
-            <p class="hero-desc" id="heroSummary">正在识别本机硬件与当前配置...</p>
+            <p class="hero-desc" id="heroSummary">正在读取当前启动项与本机硬件...</p>
             <div class="hero-tags" id="heroTags"></div>
           </div>
           <div class="hero-right">
@@ -106,341 +128,520 @@
               <span class="btn-launch-icon">▶</span>
               <span>
                 <strong id="btnLaunchTitle">启动游戏</strong>
-                <small id="btnLaunchSub">直接载入当前配置</small>
+                <small id="btnLaunchSub">载入当前启动项</small>
               </span>
             </button>
             <button class="btn-stop hidden" id="btnStopMain">■ 安全停止游戏</button>
-            <button class="btn-auto-hw" id="btnAutoHw">⚡ 一键智能匹配本机硬件</button>
-            <button class="btn-safe" id="btnSafeMode">🛡️ 一键防崩溃安全模式（修 Device Removed）</button>
             <div class="hero-quick-row">
-              <button class="btn-ghost" id="btnOpenRoot">打开启动器目录</button>
-              <button class="btn-ghost" id="btnQuickBackup">一键备份存档</button>
+              <button class="btn-soft" id="btnAutoHw">一键智能匹配</button>
+              <button class="btn-soft" id="btnSafeMode">防崩溃安全模式</button>
             </div>
           </div>
         </div>
 
-        <div class="hw-strip" id="hwStrip">
-          <span class="hw-pill" id="hwTierBadge">硬件检测中</span>
-          <span class="hw-text" id="hwBannerText">正在读取显卡型号、显存容量、处理器线程数与显示器原生分辨率...</span>
+        <!-- Hardware Recognition Bar -->
+        <div class="hw-strip">
+          <span class="hw-pill" id="hwTierBadge">识别中</span>
+          <span class="hw-text" id="hwBannerText">正在识别显卡、显存、处理器、内存与显示器规格...</span>
         </div>
 
+        <!-- Core Engine Launch Items + Linux-Only Standalone Port -->
         <div class="section-head">
           <div>
-            <h2>四档全硬件自适应预设</h2>
-            <p class="muted" id="presetSubText">自动按本机显卡品牌、显存上限、处理器线程数与屏幕分辨率动态算档，点击卡片立即写入生效</p>
+            <h2>核心启动项与跨平台端口</h2>
+            <p class="muted">点击卡片即可秒切启动引擎；独立 Linux 端口（PengVIn）仅在 Linux 系统下自动点亮</p>
+          </div>
+          <div class="btn-row">
+            <span class="pill-note">共享 MOD · 共享存档 · 分槽着色器防冲突</span>
+          </div>
+        </div>
+
+        <div class="engine-grid" id="engineGrid">
+          <!-- Populated dynamically by app.js from get_engines_overview -->
+        </div>
+
+        <div class="linux-port-dock" id="linuxPortDock">
+          <!-- Linux-only standalone port (PengVIn): dimmed/unlit on Windows, lit/active on Linux -->
+        </div>
+
+        <!-- Quick Frame Gen & FPS Cap Strip -->
+        <div class="quick-control-strip">
+          <div class="quick-ctrl-group">
+            <span class="quick-ctrl-lbl">帧生成插帧</span>
+            <div class="quick-pill-row" id="quickFgGroup">
+              <button type="button" class="q-btn" data-fg="__DELETE__">关闭</button>
+              <button type="button" class="q-btn" data-fg="2x">2倍</button>
+              <button type="button" class="q-btn" data-fg="3x">3倍</button>
+              <button type="button" class="q-btn" data-fg="4x">4倍</button>
+            </div>
+          </div>
+          <div class="quick-ctrl-group">
+            <span class="quick-ctrl-lbl">帧率锁定</span>
+            <div class="quick-pill-row" id="quickFpsGroup">
+              <button type="button" class="q-btn" data-fps="30">30</button>
+              <button type="button" class="q-btn" data-fps="60">60 推荐</button>
+              <button type="button" class="q-btn" data-fps="90">90</button>
+              <button type="button" class="q-btn" data-fps="100">100</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 4 Hardware-Adaptive Presets -->
+        <div class="section-head" style="margin-top:18px">
+          <div>
+            <h2>硬件自适应预设</h2>
+            <p class="muted" id="presetSubText">按本机硬件动态算档，点击卡片立即套用</p>
           </div>
         </div>
 
         <div class="preset-grid" id="presetGrid">
           <div class="preset-card" data-preset="native_rampage">
-            <div class="preset-badge badge-pink">零降画质 · 抗压</div>
-            <h3>🏆 原生画质抗压档</h3>
-            <div class="preset-fps">100% <span>原生画质渲染</span></div>
-            <p>完整保留原生分辨率与高画质细节，按本机处理器自动分配多核录制线程，并仅启用适配当前显卡品牌的零损耗优化环境变量，重负载爆破场景稳如磐石。</p>
-            <div class="preset-chips" id="chipsRampage">
-              <span>原生分辨率</span><span>自动多核线程</span><span>安全显存上限</span>
-            </div>
+            <div class="preset-badge badge-neutral">100% 原生</div>
+            <h3>原生画质抗压档</h3>
+            <div class="preset-fps">100% <span>无缩放画质</span></div>
+            <p>保留原生分辨率与高画质细节，适合 12G+ 显存追求极致清晰度。</p>
+            <div class="preset-chips"><span>原生分辨率</span><span>硬件光追</span><span>无缩放</span></div>
           </div>
-
           <div class="preset-card" data-preset="quality_55">
-            <div class="preset-badge badge-cyan">画质流畅平衡</div>
-            <h3>✨ 高清质量流畅档</h3>
-            <div class="preset-fps">55+ <span>帧 · 高清晰度甜点</span></div>
-            <p>自动匹配本机最佳超分引擎（质量档）+ 真异步计算线程 + 锐化增强，清晰度极高且显存占用温和，适合大多数主流独立显卡。</p>
-            <div class="preset-chips" id="chipsQuality">
-              <span>超分质量档</span><span>真异步计算</span><span>80% 视距</span>
-            </div>
+            <div class="preset-badge badge-cyan">画质流畅推荐</div>
+            <h3>高清质量流畅档</h3>
+            <div class="preset-fps">55+ <span>FPS 均衡甜点</span></div>
+            <p>自动匹配本机最佳质量档超分，清晰度与流畅度兼得。</p>
+            <div class="preset-chips"><span>质量超分</span><span>均衡帧率</span><span>80% 视距</span></div>
           </div>
-
           <div class="preset-card" data-preset="native_60">
-            <div class="preset-badge badge-gold">原生真 60 帧</div>
-            <h3>⚡ 稳 60 帧无插帧档</h3>
-            <div class="preset-fps">60.0 <span>帧 · 零插帧延迟</span></div>
-            <p>超分平衡档 + 异步计算 + 精简次级阴影与体积光消耗，8千兆显存卡自动收紧显存预算与流式材质，显著降低卡顿帧时间与显存压力，主打零延迟原生流畅。</p>
-            <div class="preset-chips" id="chips60">
-              <span>目标 60 帧</span><span>8G 显存友好</span><span>零插帧延迟</span>
-            </div>
+            <div class="preset-badge badge-gold">稳 60 零延迟</div>
+            <h3>稳 60 帧无插帧档</h3>
+            <div class="preset-fps">60.0 <span>FPS 零插帧延迟</span></div>
+            <p>平衡档超分 + 精简次级阴影与树细分，8G 显存友好。</p>
+            <div class="preset-chips"><span>目标 60 帧</span><span>8G 友好</span><span>跟手</span></div>
           </div>
-
           <div class="preset-card" data-preset="fg2x_highhz">
-            <div class="preset-badge badge-purple">高刷屏专属</div>
-            <h3>🚀 双倍帧生成超顺滑档</h3>
-            <div class="preset-fps">2 倍 <span>高刷倍帧输出</span></div>
-            <p>基于高清质量底座自动匹配硬件帧生成引擎（新卡自动硬件倍帧，旧卡与通用显卡自动切换兼容倍帧），兼顾极速顺滑观感与显存安全。</p>
-            <div class="preset-chips" id="chipsFg">
-              <span>自动双倍帧</span><span>适配高刷屏</span><span>显存防爆保护</span>
-            </div>
+            <div class="preset-badge badge-neutral">高刷屏专属</div>
+            <h3>双倍帧生成超顺滑档</h3>
+            <div class="preset-fps">2x <span>高刷倍帧输出</span></div>
+            <p>高清质量底座 + 自动双倍帧生成，专为 120Hz+ 高刷屏优化。</p>
+            <div class="preset-chips"><span>自动双倍帧</span><span>高刷适配</span><span>显存防爆</span></div>
           </div>
         </div>
 
-        <div class="mini-status-strip">
-          <div class="stat-box">
-            <div class="stat-head-row">
-              <span class="stat-lbl">当前游戏本体路径</span>
-              <button class="link-btn" id="btnPickGameDir">更改路径</button>
-            </div>
-            <span class="stat-val mono" id="stripGameDir">--</span>
-          </div>
-          <div class="stat-box">
-            <span class="stat-lbl">最近一局实测</span>
-            <span class="stat-val" id="stripLastSession">点击“炸街日志分析”自动加载</span>
-          </div>
-        </div>
-      </section>
-
-      <!-- TAB 2: LOG ANALYZER -->
-      <section class="tab-panel" id="tab-analyzer">
-        <div class="section-head">
+        <!-- Unified Shared Paths Hub (Game + Shared Saves + Shared MODs + Shared Slotted Shaders) -->
+        <div class="section-head" style="margin-top:18px">
           <div>
-            <h2>炸街日志与性能分析仪</h2>
-            <p class="muted">自动解析运行日志（<code>logs\launcher.log</code>）全部历史局次，支持单局透视与双局同绘制量公平对比</p>
+            <h2>三引擎共享路径中枢</h2>
+            <p class="muted">一次配置，自研 Zen 4/5、VODKA、LARP 三个启动项全部共享以下路径</p>
           </div>
-          <div class="head-actions">
-            <select id="selSessionA" class="input-select"></select>
-            <span class="vs-pill">对比</span>
-            <select id="selSessionB" class="input-select"></select>
-            <button class="btn-primary" id="btnRefreshLogs">刷新日志</button>
+          <div class="btn-row">
+            <button class="btn-ghost btn-sm" id="btnQuickBackup">快捷备份存档</button>
+            <button class="btn-ghost btn-sm" id="btnOpenRoot">打开根目录</button>
           </div>
         </div>
 
-        <div class="kpi-row" id="analyzerKpis"></div>
-
-        <div class="two-col">
-          <div class="glass-card">
-            <div class="card-title">帧率与低帧走势（主选局）</div>
-            <div class="chart-wrap" id="fpsChartWrap"></div>
+        <div class="shared-paths-grid">
+          <div class="path-box">
+            <div class="path-box-head">
+              <span class="path-lbl">游戏本体目录</span>
+              <button class="link-btn" id="btnPickGameDir">更改</button>
+            </div>
+            <div class="path-val mono" id="stripGameDir">--</div>
           </div>
-          <div class="glass-card">
-            <div class="card-title">显存池分布与健康预警</div>
-            <div id="vramPoolsWrap"></div>
+          <div class="path-box">
+            <div class="path-box-head">
+              <span class="path-lbl">共享游戏存档路径（三引擎共用）</span>
+              <div class="inline-links">
+                <button class="link-btn" id="btnPickDataDir">更改</button>
+                <button class="link-btn" id="btnOpenDataDir">打开</button>
+              </div>
+            </div>
+            <div class="path-val mono" id="stripDataDir">--</div>
           </div>
-        </div>
-
-        <div class="glass-card" style="margin-top:16px">
-          <div class="card-title">双局同绘制量分档硬刚对比（剔除场景差异，100% 公平）</div>
-          <div id="compareTableWrap"></div>
+          <div class="path-box">
+            <div class="path-box-head">
+              <span class="path-lbl">共享 MOD 路径（三引擎共用）</span>
+              <div class="inline-links">
+                <button class="link-btn" id="btnPickModsDir">更改</button>
+                <button class="link-btn" id="btnOpenModsDir">打开</button>
+              </div>
+            </div>
+            <div class="path-val mono" id="stripModsDir">--</div>
+          </div>
+          <div class="path-box">
+            <div class="path-box-head">
+              <span class="path-lbl">共享着色器根目录（内部分三引擎自动分槽）</span>
+              <div class="inline-links">
+                <button class="link-btn" id="btnPickCacheDir">更改</button>
+                <button class="link-btn hidden" id="btnResetLocalCache">切回本地</button>
+              </div>
+            </div>
+            <div class="path-val mono" id="stripCacheDir">--</div>
+          </div>
         </div>
       </section>
 
-      <!-- TAB 3: SETTINGS & ENGINE -->
+      <!-- ==================== TAB 2: GRAPHICS & ENGINE (3 CLEAN SUBTABS, NO ADVANCED ENGINE/SHIELD) ==================== -->
       <section class="tab-panel" id="tab-settings">
         <div class="section-head">
           <div>
-            <h2>全中文画质、引擎与实测环境变量</h2>
-            <p class="muted">直接同步读写游戏画质配置（<code>settings.ini</code>）、启动器配置（<code>launcher-config.json</code>）与系统用户环境变量</p>
+            <h2>画质与引擎设置</h2>
+            <p class="muted">已移除易致崩溃的“高级引擎与加速护盾”，底层线程与同步参数由所选引擎自动托管</p>
           </div>
-          <div class="head-actions">
+          <div class="btn-row">
+            <button class="btn-ghost" id="btnSettingsAutoAll">按本机自动匹配</button>
             <button class="btn-primary" id="btnSaveSettings">保存全部修改</button>
           </div>
         </div>
 
-        <div class="two-col">
-          <div class="glass-card">
-            <div class="card-title">画面与超分核心（settings.ini）</div>
-            <div class="form-grid">
-              <label>输出分辨率
-                <select id="cfgResolution" class="input-select">
-                  <option value="2560x1440">2560×1440（2K 高清）</option>
-                  <option value="3840x2160">3840×2160（4K 超清）</option>
-                  <option value="3440x1440">3440×1440（带鱼屏）</option>
-                  <option value="1920x1080">1920×1080（1080 标准）</option>
-                </select>
-              </label>
-              <label>主机档位
-                <select id="cfgConsole" class="input-select">
-                  <option value="series-s">轻量主机档（Series S · 推荐高帧）</option>
-                  <option value="series-x">高配主机档（Series X · 高负载）</option>
-                </select>
-              </label>
-              <label>超分引擎（upscaler）
-                <select id="iniUpscaler" class="input-select">
-                  <option value="dlss">英伟达超分（DLSS · 推荐）</option>
-                  <option value="fsr">通用超分（FSR 3.1 · 全卡通用）</option>
-                  <option value="xess">英特尔超分（XeSS 2）</option>
-                  <option value="off">游戏原厂抗锯齿（TAAU）</option>
-                </select>
-              </label>
-              <label>超分档位（upscaler_mode）
-                <select id="iniUpscalerMode" class="input-select">
-                  <option value="native">原生画质（native · 100% 渲染）</option>
-                  <option value="ultra quality">超高画质（ultra quality · 0.77 倍）</option>
-                  <option value="quality">质量档（quality · 0.67 倍）</option>
-                  <option value="balanced">平衡档（balanced · 稳 60 推荐）</option>
-                  <option value="performance">性能档（performance · 0.50 倍）</option>
-                </select>
-              </label>
-              <label>帧生成倍帧（frame_generation）
-                <select id="iniFrameGen" class="input-select">
-                  <option value="__DELETE__">关闭（零插帧延迟）</option>
-                  <option value="2x">二倍硬件帧生成（2x · 丝滑）</option>
-                  <option value="3x">三倍多帧生成（3x）</option>
-                  <option value="4x">四倍多帧生成（4x）</option>
-                </select>
-              </label>
-              <label>帧生成引擎（frame_generator）
-                <select id="iniFrameGenVendor" class="input-select">
-                  <option value="fsr">AMD 通用倍帧（FSR · A卡/全卡推荐）</option>
-                  <option value="xess">Intel 跨卡倍帧（XeSS · A卡/I卡备选）</option>
-                  <option value="dlss">英伟达倍帧（DLSS-G · 仅 RTX 40/50）</option>
-                </select>
-              </label>
-              <label>低延迟模式（Reflex）
-                <select id="iniReflex" class="input-select">
-                  <option value="boost">强力增强（boost · 原生档推荐）</option>
-                  <option value="on">标准开启（on · 开帧生成必选）</option>
-                  <option value="off">关闭（off · 冲 60 帧消拍频）</option>
-                </select>
-              </label>
-              <label>光线重建（ray_reconstruction）
-                <select id="iniRR" class="input-select">
-                  <option value="off">关闭（省 5.5 毫秒 + 890 兆显存）</option>
-                  <option value="on">开启（双重降噪 · 高消耗）</option>
-                </select>
-              </label>
-              <label>超分锐化（upscaler_sharpening）
-                <select id="iniSharpen" class="input-select">
-                  <option value="off">关闭（省显存与锐化耗时）</option>
-                  <option value="0.2">轻度清晰（0.2）</option>
-                  <option value="0.5">原版偏锐（0.5）</option>
-                  <option value="0.8">强力锐化（0.8）</option>
-                </select>
-              </label>
-              <label>视距缩放（draw_scale）
-                <select id="iniDrawScale" class="input-select">
-                  <option value="__DELETE__">默认 100%</option>
-                  <option value="90%">90%</option>
-                  <option value="80%">80%（高清甜点）</option>
-                  <option value="70%">70%</option>
-                  <option value="60%">60%（稳 60 推荐）</option>
-                </select>
-              </label>
-              <label>人流 / 车流密度
-                <select id="iniDensity" class="input-select">
-                  <option value="__DELETE__">默认 100%</option>
-                  <option value="85%">85%</option>
-                  <option value="75%">75%</option>
-                  <option value="65%">65%（稳 60 推荐）</option>
-                  <option value="50%">50%</option>
-                </select>
-              </label>
-              <label>树木画质与细分
-                <select id="iniTree" class="input-select">
-                  <option value="high_on">高画质 + 开启细分（原版）</option>
-                  <option value="med_off">中画质 + 关闭细分（省显卡推荐）</option>
-                  <option value="low_off">低画质 + 关闭细分</option>
-                </select>
-              </label>
-              <label>高动态范围 / 动态模糊
-                <select id="iniHdrBlur" class="input-select">
-                  <option value="hdr_on_blur_off">高动态范围 开 · 动态模糊 关（推荐）</option>
-                  <option value="hdr_off_blur_off">标准动态范围 · 动态模糊 关</option>
-                  <option value="hdr_on_blur_on">高动态范围 开 · 动态模糊 开</option>
-                </select>
-              </label>
-            </div>
-          </div>
+        <div class="subtab-bar" id="settingsSubtabBar">
+          <button type="button" class="subtab-btn active" data-subtab="basic">基础画质</button>
+          <button type="button" class="subtab-btn" data-subtab="dlss-hdr">DLSS 5 与 HDR10</button>
+          <button type="button" class="subtab-btn" data-subtab="trouble">本机排障速查</button>
+        </div>
 
-          <div class="glass-card">
-            <div class="card-title">启动器底层参数与手柄</div>
-            <div class="form-grid">
-              <label>子渲染录制线程（subrenderWorkers）
-                <select id="cfgSubrender" class="input-select">
-                  <option value="4">4 线程（8线程及以下处理器 / 安全模式推荐）</option>
-                  <option value="5">5 线程（10+线程自动推荐 · 稳帧且解锁真异步计算）</option>
-                  <option value="6">6 线程（会关闭异步计算 · 仅手动测试）</option>
-                  <option value="7">7 线程（会关闭异步计算 · 仅手动测试）</option>
-                  <option value="8">8 线程（会关闭异步计算 · 仅高配手动测试）</option>
-                </select>
-              </label>
-              <label>显存预算上限（单位兆 · cardBudget）
-                <input type="number" id="cfgCardBudget" class="input-text" min="4096" max="32768" step="256" />
-              </label>
-              <label>硬件光追模式（rt）
-                <select id="cfgRt" class="input-select">
-                  <option value="hardware">开启硬件光追（hardware）</option>
-                  <option value="off">关闭光追（off）</option>
-                </select>
-              </label>
-              <label>手柄自适应扳机力度（DualSense）
-                <select id="cfgDsStrength" class="input-select">
-                  <option value="strong">强（strong）</option>
-                  <option value="medium">中（medium）</option>
-                  <option value="weak">弱（weak）</option>
-                  <option value="off">关（off）</option>
-                </select>
-              </label>
-              <label style="grid-column:span 2">自定义额外游戏启动参数（Extra Args · 追加在启动命令之后）
-                <input type="text" id="cfgExtraArgs" class="input-text mono" placeholder="留空即可；可按需填写额外命令行参数" />
-              </label>
+        <!-- SUBTAB 1: BASIC GRAPHICS (with Hardware Ray Tracing cleanly included) -->
+        <div class="subtab-panel active" id="subtab-basic">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-title">分辨率、光追与超分</div>
+              <div class="form-grid">
+                <label>输出分辨率
+                  <select id="cfgResolution" class="input-select">
+                    <option value="2560x1440">2560×1440（2K 高清）</option>
+                    <option value="3840x2160">3840×2160（4K 超清）</option>
+                    <option value="3440x1440">3440×1440（带鱼屏）</option>
+                    <option value="1920x1080">1920×1080（1080 标准）</option>
+                  </select>
+                </label>
+                <label>硬件光追（RT）
+                  <select id="cfgRt" class="input-select">
+                    <option value="hardware">开启硬件光追（推荐）</option>
+                    <option value="off">关闭光追</option>
+                  </select>
+                </label>
+                <label>主机档位
+                  <select id="cfgConsole" class="input-select">
+                    <option value="series-s">Series S（轻量高帧）</option>
+                    <option value="series-x">Series X（高负载）</option>
+                  </select>
+                </label>
+                <label>超分引擎
+                  <select id="iniUpscaler" class="input-select">
+                    <option value="dlss">DLSS（N卡）</option>
+                    <option value="fsr">FSR 3.1（通用/A卡）</option>
+                    <option value="xess">XeSS 2（Intel）</option>
+                    <option value="off">原厂 TAAU</option>
+                  </select>
+                </label>
+                <label>超分档位
+                  <select id="iniUpscalerMode" class="input-select">
+                    <option value="native">原生（100%）</option>
+                    <option value="ultra quality">超高（77%）</option>
+                    <option value="quality">质量（67%）</option>
+                    <option value="balanced">平衡（稳 60 推荐）</option>
+                    <option value="performance">性能（50%）</option>
+                  </select>
+                </label>
+                <label>目标帧率锁定
+                  <select id="iniFrameRate" class="input-select">
+                    <option value="30">30 FPS</option>
+                    <option value="40">40 FPS</option>
+                    <option value="50">50 FPS</option>
+                    <option value="60">60 FPS（推荐）</option>
+                    <option value="70">70 FPS</option>
+                    <option value="80">80 FPS</option>
+                    <option value="90">90 FPS</option>
+                    <option value="100">100 FPS</option>
+                  </select>
+                </label>
+                <label>帧生成插帧
+                  <select id="iniFrameGen" class="input-select">
+                    <option value="__DELETE__">关闭（零延迟）</option>
+                    <option value="2x">2 倍帧生成</option>
+                    <option value="3x">3 倍多帧生成</option>
+                    <option value="4x">4 倍多帧生成</option>
+                  </select>
+                </label>
+                <label>帧生成引擎
+                  <select id="iniFrameGenVendor" class="input-select">
+                    <option value="fsr">FSR（全卡通用）</option>
+                    <option value="xess">XeSS（跨卡备选）</option>
+                    <option value="dlss">DLSS-G（RTX 40/50）</option>
+                  </select>
+                </label>
+                <label style="grid-column:span 2">低延迟（Reflex）
+                  <select id="iniReflex" class="input-select">
+                    <option value="off">关闭（稳 60 消拍频）</option>
+                    <option value="on">开启（配帧生成）</option>
+                    <option value="boost">强力增强</option>
+                  </select>
+                </label>
+              </div>
             </div>
 
-            <div class="toggle-grid">
-              <label class="chk-row"><input type="checkbox" id="cfgAllowTearing" /><span>允许屏幕撕裂（allowTearing · 高刷低延迟）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgSkipIntro" /><span>跳过开场动画（-skipToIIS）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgAsyncCompute" /><span>主机异步计算队列（asyncCompute）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgPerfOverlay" /><span>启动时自动显示性能浮层（F9）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgSimpleOverlay" /><span>简化版中文游戏内浮层与菜单（F9 / F10）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgDsTriggers" /><span>手柄自适应扳机（DualSense）</span></label>
-              <label class="chk-row"><input type="checkbox" id="cfgDsHaptics" /><span>手柄精细震动反馈（DualSense）</span></label>
+            <div class="card">
+              <div class="card-title">细节、帧数甜点与手柄</div>
+              <div class="form-grid">
+                <label>视距缩放
+                  <select id="iniDrawScale" class="input-select">
+                    <option value="__DELETE__">默认 100%</option>
+                    <option value="90%">90%</option>
+                    <option value="80%">80%（高清甜点）</option>
+                    <option value="70%">70%</option>
+                    <option value="60%">60%（稳 60 推荐）</option>
+                  </select>
+                </label>
+                <label>人流 / 车流密度
+                  <select id="iniDensity" class="input-select">
+                    <option value="__DELETE__">默认 100%</option>
+                    <option value="85%">85%</option>
+                    <option value="75%">75%</option>
+                    <option value="65%">65%（稳 60 推荐）</option>
+                    <option value="50%">50%</option>
+                  </select>
+                </label>
+                <label>树木画质与细分
+                  <select id="iniTree" class="input-select">
+                    <option value="med_off">中画质 · 关细分（推荐）</option>
+                    <option value="high_on">高画质 · 开细分（原版）</option>
+                    <option value="low_off">低画质 · 关细分</option>
+                  </select>
+                </label>
+                <label>超分锐化
+                  <select id="iniSharpen" class="input-select">
+                    <option value="off">关闭</option>
+                    <option value="0.2">0.2（轻度清晰）</option>
+                    <option value="0.5">0.5（原版）</option>
+                    <option value="0.8">0.8（强锐化）</option>
+                  </select>
+                </label>
+                <label>光线重建（RR）
+                  <select id="iniRR" class="input-select">
+                    <option value="off">关闭（省算力与显存）</option>
+                    <option value="on">开启（高消耗）</option>
+                  </select>
+                </label>
+                <label>动态模糊
+                  <select id="iniMotionBlur" class="input-select">
+                    <option value="off">关闭（推荐）</option>
+                    <option value="on">开启</option>
+                  </select>
+                </label>
+                <label>手柄自适应扳机力度
+                  <select id="cfgDsStrength" class="input-select">
+                    <option value="strong">强</option>
+                    <option value="medium">中</option>
+                    <option value="weak">弱</option>
+                    <option value="off">关</option>
+                  </select>
+                </label>
+                <label>游戏内浮层配色
+                  <select id="cfgOverlayTheme" class="input-select">
+                    <option value="cyber">赛博电光青（默认）</option>
+                    <option value="ember">火山炭橙</option>
+                    <option value="obsidian">黑曜石暗黑</option>
+                    <option value="zinc">工业锌灰</option>
+                    <option value="paper">明亮纸白</option>
+                    <option value="ink">纯黑白</option>
+                  </select>
+                </label>
+              </div>
+              <div class="toggle-grid" style="margin-top:14px">
+                <label class="chk-row"><input type="checkbox" id="cfgSkipIntro" /><span>跳过开场动画</span></label>
+                <label class="chk-row"><input type="checkbox" id="cfgAllowTearing" /><span>允许屏幕撕裂（低延迟）</span></label>
+                <label class="chk-row"><input type="checkbox" id="cfgPerfOverlay" /><span>启动显示性能浮层 (F9)</span></label>
+                <label class="chk-row"><input type="checkbox" id="cfgSimpleOverlay" /><span>简版中文浮层 (F9/F10)</span></label>
+                <label class="chk-row"><input type="checkbox" id="cfgDsTriggers" /><span>手柄自适应扳机</span></label>
+                <label class="chk-row"><input type="checkbox" id="cfgDsHaptics" /><span>手柄精细震动</span></label>
+              </div>
             </div>
           </div>
         </div>
 
-        <div class="glass-card" style="margin-top:16px">
-          <div class="card-title-row">
-            <span class="card-title" style="margin:0">底层加速环境变量护盾（默认全关确保全卡不崩 · 高配新驱动可按需开启）</span>
-            <div class="head-actions">
-              <button class="btn-ghost btn-sm" id="btnEnvClean">🧹 一键清零（最稳）</button>
-              <button class="btn-ghost btn-sm" id="btnEnvTurbo">⚡ 高配启用实测加速</button>
+        <!-- SUBTAB 2: DLSS 5 & HDR10 -->
+        <div class="subtab-panel" id="subtab-dlss-hdr">
+          <div class="two-col">
+            <div class="card">
+              <div class="card-title-row">
+                <span class="card-title" style="margin:0">DLSS 5 神经渲染（同步游戏内 F10）</span>
+                <span class="tag tag-ok" id="dlss5StatusBadge">检测中...</span>
+              </div>
+              <div class="muted" style="margin:8px 0 10px">神经渲染较吃算力（需 ≥610.88 驱动），追求高帧率建议保持关闭。</div>
+              <div class="btn-row" style="margin-bottom:10px;padding:8px 10px;border-radius:9px;background:rgba(56,189,248,0.07);border:1px solid rgba(56,189,248,0.22)">
+                <button type="button" class="btn-primary btn-sm" id="btnDlss5AutoMatch">✨ 一键匹配当前系统（推荐）</button>
+                <span class="muted" id="dlss5RecHint">将按本机显卡、显存与当前启动项自动匹配最佳方案</span>
+              </div>
+              <div class="btn-row" style="margin-bottom:12px" id="dlss5PresetRow">
+                <button type="button" class="btn-safe btn-sm" id="btnDlss5Reset">关闭并还原默认</button>
+                <button type="button" class="btn-ghost btn-sm" id="btnDlss5Rec75">75% 流畅预设</button>
+                <button type="button" class="btn-ghost btn-sm" id="btnDlss5Cinema">电影光影预设</button>
+              </div>
+              <div class="form-grid">
+                <label>神经渲染总开关
+                  <select id="iniNrOn" class="input-select">
+                    <option value="off">关闭（默认 · 最高帧率）</option>
+                    <option value="on">开启（神经渲染增强）</option>
+                  </select>
+                </label>
+                <label>模型分辨率
+                  <select id="iniNrScale" class="input-select">
+                    <option value="100%">100% 原生</option>
+                    <option value="75%">75% 甜点</option>
+                    <option value="50%">50% 性能</option>
+                    <option value="25%">25% 预览</option>
+                  </select>
+                </label>
+                <label>模型预设
+                  <select id="iniNrPreset" class="input-select">
+                    <option value="1">预设 1（平衡）</option>
+                    <option value="0">预设 0（默认）</option>
+                    <option value="2">预设 2（细节）</option>
+                    <option value="3">预设 3（高质感）</option>
+                  </select>
+                </label>
+                <label>渲染风格
+                  <select id="iniNrStyle" class="input-select">
+                    <option value="0">0 · 自然写实</option>
+                    <option value="1">1 · 电影光影</option>
+                    <option value="2">2 · 鲜明细节</option>
+                  </select>
+                </label>
+                <label>总强度（intensity）
+                  <select id="iniNrIntensity" class="input-select">
+                    <option value="0.0">0.0</option><option value="0.2">0.2</option><option value="0.4">0.4</option><option value="0.6">0.6</option><option value="0.8">0.8</option><option value="1.0">1.0（标准）</option><option value="1.2">1.2</option><option value="1.4">1.4</option><option value="1.6">1.6</option><option value="1.8">1.8</option><option value="2.0">2.0</option>
+                  </select>
+                </label>
+                <label>局部色调（local_tone）
+                  <select id="iniNrLocalTone" class="input-select">
+                    <option value="0.0">0.0</option><option value="0.2">0.2</option><option value="0.4">0.4</option><option value="0.6">0.6</option><option value="0.8">0.8</option><option value="1.0">1.0（标准）</option><option value="1.2">1.2</option><option value="1.4">1.4</option><option value="1.6">1.6</option><option value="1.8">1.8</option><option value="2.0">2.0</option>
+                  </select>
+                </label>
+                <label>纹理结构（local_structure）
+                  <select id="iniNrLocalStruct" class="input-select">
+                    <option value="0.0">0.0</option><option value="0.2">0.2</option><option value="0.4">0.4</option><option value="0.6">0.6</option><option value="0.8">0.8</option><option value="1.0">1.0（标准）</option><option value="1.2">1.2</option><option value="1.4">1.4</option><option value="1.6">1.6</option><option value="1.8">1.8</option><option value="2.0">2.0</option>
+                  </select>
+                </label>
+                <label>皮肤质感（skin_structure）
+                  <select id="iniNrSkin" class="input-select">
+                    <option value="-1.0">-1.0（跟随）</option><option value="-0.5">-0.5</option><option value="0.0">0.0（原肤）</option><option value="0.25">0.25</option><option value="0.5">0.5（平衡）</option><option value="0.75">0.75</option><option value="1.0">1.0</option>
+                  </select>
+                </label>
+                <label>后期色彩（color）
+                  <select id="iniNrColor" class="input-select">
+                    <option value="0.70">0.70</option><option value="0.85">0.85</option><option value="0.95">0.95</option><option value="1.0">1.00（原色）</option><option value="1.05">1.05</option><option value="1.10">1.10</option><option value="1.15">1.15</option><option value="1.20">1.20</option><option value="1.30">1.30</option><option value="1.40">1.40</option>
+                  </select>
+                </label>
+                <label>后期对比（contrast）
+                  <select id="iniNrContrast" class="input-select">
+                    <option value="0.80">0.80</option><option value="0.90">0.90</option><option value="0.95">0.95</option><option value="1.0">1.00（原对比）</option><option value="1.05">1.05</option><option value="1.10">1.10</option><option value="1.15">1.15</option><option value="1.20">1.20</option><option value="1.30">1.30</option>
+                  </select>
+                </label>
+                <label>曝光 EV（exposure）
+                  <select id="iniNrExposure" class="input-select">
+                    <option value="-0.6">-0.6</option><option value="-0.4">-0.4</option><option value="-0.2">-0.2</option><option value="-0.1">-0.1</option><option value="0.0">0.0（标准）</option><option value="+0.1">+0.1</option><option value="+0.2">+0.2</option><option value="+0.4">+0.4</option><option value="+0.6">+0.6</option>
+                  </select>
+                </label>
+                <label>自动遮罩 &amp; UI 保护
+                  <select id="iniNrGuards" class="input-select">
+                    <option value="on_on">遮罩开 · UI 保护开（推荐）</option>
+                    <option value="on_off">遮罩开 · UI 保护关</option>
+                    <option value="off_on">遮罩关 · UI 保护开</option>
+                    <option value="off_off">全部关闭</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-title-row">
+                <span class="card-title" style="margin:0">HDR10 硬件显示接口（DXGI 实时检测）</span>
+                <span class="tag tag-ok" id="hdrDxgiBadge">检测中...</span>
+              </div>
+              <div class="muted" id="hdrDxgiDetail" style="margin:8px 0 12px">
+                正在读取当前显示器 HDR10 色彩空间与峰值亮度...
+              </div>
+              <div class="form-grid">
+                <label>HDR10 开关（需先开系统 HDR）
+                  <select id="iniHdrEnable" class="input-select">
+                    <option value="off">关闭（SDR）</option>
+                    <option value="on">开启（HDR10 BT.2020）</option>
+                  </select>
+                </label>
+                <label>峰值亮度（nits）
+                  <select id="iniHdrPeak" class="input-select">
+                    <option value="__DELETE__">默认（1000）</option><option value="400">400</option><option value="500">500</option><option value="600">600</option><option value="800">800</option><option value="1000">1000</option><option value="1200">1200</option><option value="1500">1500</option><option value="2000">2000</option><option value="3000">3000</option><option value="4000">4000</option>
+                  </select>
+                </label>
+                <label>界面纸白（nits）
+                  <select id="iniHdrPaperWhite" class="input-select">
+                    <option value="__DELETE__">默认（150）</option><option value="80">80</option><option value="100">100</option><option value="120">120</option><option value="150">150</option><option value="180">180</option><option value="203">203（BT.2408）</option><option value="250">250</option><option value="300">300</option><option value="400">400</option><option value="500">500</option>
+                  </select>
+                </label>
+                <label>画面整体亮度
+                  <select id="iniHdrBright" class="input-select">
+                    <option value="__DELETE__">默认（50）</option><option value="20">20</option><option value="35">35</option><option value="50">50</option><option value="65">65</option><option value="80">80</option><option value="100">100</option>
+                  </select>
+                </label>
+                <label>暗部黑位
+                  <select id="iniHdrBlack" class="input-select">
+                    <option value="__DELETE__">默认（50）</option><option value="0">0（OLED 纯黑）</option><option value="15">15</option><option value="30">30</option><option value="50">50</option><option value="70">70</option><option value="100">100</option>
+                  </select>
+                </label>
+                <label>DXGI 峰亮覆写
+                  <select id="cfgHdrMaxNits" class="input-select">
+                    <option value="0">自动读取实测值（推荐）</option><option value="400">400</option><option value="600">600</option><option value="800">800</option><option value="1000">1000</option><option value="1500">1500</option><option value="2000">2000</option><option value="4000">4000</option>
+                  </select>
+                </label>
+              </div>
+              <div class="btn-row" style="margin-top:14px">
+                <button type="button" class="btn-safe btn-sm" id="btnHdrSyncDisplay">按本机显示器一键匹配 HDR10</button>
+              </div>
             </div>
           </div>
-          <div class="env-grid" id="envGrid" style="margin-top:12px"></div>
+        </div>
+
+        <!-- SUBTAB 3: TROUBLESHOOT GUIDE -->
+        <div class="subtab-panel" id="subtab-trouble">
+          <div class="card">
+            <div class="card-title">本机专属排障速查卡（出现异常 → 先关闭什么 → 再打开什么）</div>
+            <div class="trouble-grid" id="troubleGuideGrid" style="margin-top:10px"></div>
+          </div>
         </div>
       </section>
 
-      <!-- TAB 3.5: KEYBINDINGS (STEAM GTA5 ONE-CLICK) -->
+      <!-- ==================== TAB 3: KEYBINDINGS ==================== -->
       <section class="tab-panel" id="tab-bindings">
         <div class="section-head">
           <div>
             <h2>键位设置与经典方案一键套用</h2>
-            <p class="muted">直接读写键位配置（<code>bindings.ini</code>），支持游戏运行中实时热重载；点击任意键帽后直接按新键或鼠标即可改键</p>
+            <p class="muted">直接读写 <code>bindings.ini</code>，支持游戏运行中实时热重载；点击任意键帽后直接按新键即可改键</p>
           </div>
-          <div class="head-actions">
-            <button class="btn-ghost" id="btnOpenBindings">打开键位文件目录</button>
+          <div class="btn-row">
+            <button class="btn-ghost" id="btnOpenBindings">打开键位目录</button>
             <button class="btn-primary" id="btnSaveBindings">保存全部键位</button>
           </div>
         </div>
 
         <div class="bind-preset-grid">
           <div class="bind-preset-card" data-bind-preset="gta5_steam">
-            <div class="preset-badge badge-pink">推荐 · 还原经典</div>
-            <h3>🏆 侠盗猎车五经典键位（全键盘 · Steam）</h3>
-            <p>按住左换挡键自动冲刺、E 键交互兼喇叭、Q 掩体、R 换弹、F 上下车、Tab 武器轮盘、小键盘 8/5 飞机俯仰与 Q/E 偏航，老玩家零学习成本直接上手。</p>
-            <div class="preset-chips">
-              <span>E 键喇叭</span><span>换挡自动冲刺</span><span>小键盘 8/5 开飞机</span>
-            </div>
+            <div class="preset-badge badge-cyan">推荐 · 还原经典</div>
+            <h3>侠盗猎车五经典键位（全键盘 · Steam）</h3>
+            <p>左 Shift 自动冲刺、E 键交互兼喇叭、Q 掩体、R 换弹、F 上下车、小键盘 8/5 飞机俯仰。</p>
+            <div class="preset-chips"><span>E 键喇叭</span><span>自动冲刺</span><span>Num 8/5 开飞机</span></div>
           </div>
-
           <div class="bind-preset-card" data-bind-preset="gta5_compact">
-            <div class="preset-badge badge-cyan">笔记本 / 87 键</div>
-            <h3>💻 侠盗猎车五精简键盘版（无小键盘）</h3>
-            <p>完整保留 E 键喇叭、自动冲刺与经典战斗键位，专为笔记本和 87 键小键盘缺失用户优化，开飞机改用换挡键 / 控制键控制机头俯仰。</p>
-            <div class="preset-chips">
-              <span>E 键喇叭</span><span>换挡/控制键开飞机</span><span>键鼠图标提示</span>
-            </div>
+            <div class="preset-badge badge-neutral">笔记本 / 87 键</div>
+            <h3>侠盗猎车五精简键盘版（无小键盘）</h3>
+            <p>保留 E 键喇叭与经典战斗布局，专为无小键盘用户优化，开飞机改用 Shift / Ctrl 俯仰。</p>
+            <div class="preset-chips"><span>E 键喇叭</span><span>Shift/Ctrl 飞行</span><span>键鼠图标</span></div>
           </div>
-
           <div class="bind-preset-card" data-bind-preset="vodka_default">
             <div class="preset-badge badge-gold">原版还原</div>
-            <h3>↩️ 恢复官方默认键位</h3>
-            <p>一键还原兼容层初始默认键位布局（N 键喇叭、关闭独立自动冲刺键、图标自动切换），适合排查冲突或习惯原生默认映射的玩家。</p>
-            <div class="preset-chips">
-              <span>N 键喇叭</span><span>初始默认映射</span><span>自动图标</span>
-            </div>
+            <h3>恢复官方默认键位</h3>
+            <p>一键还原兼容层初始默认键位布局，适合排查按键冲突或习惯原生映射的玩家。</p>
+            <div class="preset-chips"><span>N 键喇叭</span><span>默认映射</span><span>自动图标</span></div>
           </div>
         </div>
 
-        <div class="glass-card" style="margin-top:14px">
+        <div class="card" style="margin-top:14px">
           <div class="card-title">鼠标手感、驾驶与辅助开关</div>
           <div class="bind-meta-grid">
             <label><span>鼠标瞄准灵敏度（<b id="lblAimSens">0.0015</b>）</span>
@@ -479,40 +680,47 @@
           </div>
         </div>
 
-        <div class="glass-card" style="margin-top:14px">
-          <div class="card-title-row">
-            <span class="card-title" style="margin:0">可视化按键自定义（点击右侧键帽直接按新键，按删除键清空、按退出键取消）</span>
-          </div>
+        <div class="card" style="margin-top:14px">
+          <div class="card-title">可视化按键自定义（点击键帽按新键 · Delete 清空 · Esc 取消）</div>
           <div id="bindGroupsWrap"></div>
         </div>
       </section>
 
-      <!-- TAB 4: SAVES & MODS -->
+      <!-- ==================== TAB 4: SAVES & MODS ==================== -->
       <section class="tab-panel" id="tab-saves">
         <div class="section-head">
           <div>
-            <h2>存档快照与模组管理器</h2>
-            <p class="muted">支持一键无损快照备份与恢复（恢复前自动留底），可视化开关本地插件（<code>mods\</code>）与主角换模</p>
+            <h2>共享存档快照与模组管理</h2>
+            <p class="muted">自研 Zen 4/5、VODKA、LARP 三个启动项共享同一份存档与模组目录，切换引擎零重复配置</p>
           </div>
-          <div class="head-actions">
-            <input type="text" id="inpBackupLabel" class="input-text" placeholder="快照备注（如：炸街前）" style="width:180px" />
+          <div class="btn-row">
+            <button class="btn-safe" id="btnScanPcSaves">全盘识别游戏 / 存档 / MOD / 着色器</button>
+            <input type="text" id="inpBackupLabel" class="input-text" placeholder="快照备注（如：换引擎前）" style="width:170px" />
             <button class="btn-primary" id="btnCreateBackup">创建存档快照</button>
           </div>
         </div>
 
+        <div class="card hidden" id="scanResultsWrap" style="margin-bottom:16px">
+          <div class="card-title-row">
+            <span class="card-title" style="margin:0" id="scanResultsTitle">全盘识别结果</span>
+            <button class="link-btn" id="btnCloseScanWrap">收起</button>
+          </div>
+          <div id="scanResultsBody" style="margin-top:10px"></div>
+        </div>
+
         <div class="two-col">
-          <div class="glass-card">
+          <div class="card">
             <div class="card-title-row">
-              <span class="card-title" style="margin:0">存档快照库 <small class="muted" id="liveSaveStats"></small></span>
+              <span class="card-title" style="margin:0">共享存档快照库 <small class="muted" id="liveSaveStats"></small></span>
               <button class="btn-ghost btn-sm" id="btnOpenSaves">打开存档目录</button>
             </div>
             <div class="list-stack" id="backupList"></div>
           </div>
 
-          <div class="glass-card">
+          <div class="card">
             <div class="card-title-row">
-              <span class="card-title" style="margin:0">本地模组与插件管理</span>
-              <button class="btn-ghost btn-sm" id="btnOpenMods">打开插件目录</button>
+              <span class="card-title" style="margin:0">共享模组与插件管理</span>
+              <button class="btn-ghost btn-sm" id="btnOpenMods">打开 MOD 目录</button>
             </div>
             <div class="list-stack" id="modList"></div>
 
@@ -526,16 +734,17 @@
         </div>
       </section>
 
-      <!-- TAB 5: HEALTH & TERMINAL -->
+      <!-- ==================== TAB 5: HEALTH & TERMINAL ==================== -->
       <section class="tab-panel" id="tab-health">
         <div class="section-head">
           <div>
-            <h2>运行库体检、着色器预热与实时控制台</h2>
-            <p class="muted">一键核查 9 项关键运行环境、切换系统卓越性能电源方案，并在线预热着色器缓存</p>
+            <h2>运行库体检、着色器预热与实时终端</h2>
+            <p class="muted">核查本机运行环境、按当前启动项或全部分槽安全清理缓存，并实时查看输出日志</p>
           </div>
-          <div class="head-actions">
-            <button class="btn-safe" id="btnExportDiagHealth">📦 导出脱敏排障包</button>
-            <button class="btn-danger" id="btnClearCacheHealth">🧹 清空损坏缓存（保存档）</button>
+          <div class="btn-row">
+            <button class="btn-safe" id="btnExportDiagHealth">导出脱敏排障包</button>
+            <button class="btn-danger" id="btnClearCacheHealth">清当前引擎缓存</button>
+            <button class="btn-ghost" id="btnClearAllCacheHealth">清全部三引擎缓存</button>
             <button class="btn-ghost" id="btnPrepFast">快速预热</button>
             <button class="btn-ghost" id="btnPrepBal">均衡预热</button>
             <button class="btn-ghost" id="btnPrepFull">完整预热</button>
@@ -545,18 +754,121 @@
 
         <div class="health-grid" id="healthGrid"></div>
 
-        <div class="glass-card" style="margin-top:16px">
+        <!-- ==================== FEEDBACK ACCOUNT & ONE-CLICK LOG REPORT ==================== -->
+        <div class="card feedback-card" id="feedbackCard" style="margin-top:16px">
+          <div class="card-title-row">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="card-title" style="margin:0">邮箱登录取名 · 一键反馈问题日志</span>
+              <span class="fb-badge offline" id="fbAccountBadge">未登录邮箱</span>
+            </div>
+            <span class="muted" style="font-size:12px" id="fbReceiverLine">反馈直达开发者邮箱：1659545231@qq.com（抄送 FantasticAboy1@gmail.com）</span>
+          </div>
+
+          <!-- Unregistered / Logged-out Form -->
+          <div id="fbAuthForm" class="fb-auth-box">
+            <p class="muted" style="margin:0 0 10px;font-size:12.5px">
+              只需填写你的用户 ID（取名）和联系邮箱（无需密码、无需授权码，仅保存在本机）。登录后点击「一键反馈并发送到开发者邮箱」即可自动读取脱敏日志直发开发者收件箱。
+            </p>
+            <div class="fb-auth-grid">
+              <label class="fb-field">
+                <span>用户 ID（自定义取名）</span>
+                <input type="text" id="fbInputId" maxlength="32" placeholder="例如：阿伟_9800X3D" />
+              </label>
+              <label class="fb-field">
+                <span>联系邮箱（用于接收回复）</span>
+                <input type="email" id="fbInputEmail" maxlength="120" placeholder="例如：41211@qq.com" />
+              </label>
+              <div class="fb-field fb-field-btn">
+                <span>&nbsp;</span>
+                <button class="btn-primary" id="btnFbLogin">注册并登录邮箱</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Logged-in One-Click Feedback Workspace -->
+          <div id="fbLoggedPanel" class="hidden">
+            <div class="fb-user-bar">
+              <div class="fb-user-meta" id="fbUserSummary">已登录：ID：— · 邮箱：—</div>
+              <div class="btn-row">
+                <button class="btn-ghost btn-sm" id="btnFbEditAccount">修改 ID / 邮箱</button>
+                <button class="btn-ghost btn-sm" id="btnFbLogout">退出登录</button>
+              </div>
+            </div>
+
+            <div class="fb-form-grid">
+              <label class="fb-field">
+                <span>问题分类</span>
+                <select id="fbCategory">
+                  <option value="崩溃 / 闪退">崩溃 / 闪退</option>
+                  <option value="画面异常 / 黑屏 / 闪烁">画面异常 / 黑屏 / 闪烁</option>
+                  <option value="卡顿 / 掉帧 / 显存爆了">卡顿 / 掉帧 / 显存爆了</option>
+                  <option value="键鼠 / 手柄 / F9F10 异常">键鼠 / 手柄 / F9F10 异常</option>
+                  <option value="启动器 / 内核安装更新">启动器 / 内核安装更新</option>
+                  <option value="其他问题或建议">其他问题或建议</option>
+                </select>
+              </label>
+              <label class="fb-field" style="grid-column: span 2">
+                <span>问题描述（可选，简单说明复现场景）</span>
+                <input type="text" id="fbNote" maxlength="300" placeholder="例如：开硬件光追进城 5 分钟后闪退，或按 F10 没反应..." />
+              </label>
+            </div>
+
+            <div class="fb-log-head">
+              <span class="muted" style="font-size:12px" id="fbLogStats">点击「刷新读取日志」自动采集最新脱敏运行日志、报错摘要与硬件/引擎快照</span>
+              <label class="fb-check">
+                <input type="checkbox" id="fbAlsoZip" />
+                <span>同时生成本地排障 ZIP</span>
+              </label>
+            </div>
+
+            <textarea class="fb-preview" id="fbPreviewBox" readonly placeholder="脱敏日志预览将显示在此处（已自动隐藏 Windows 用户名与电脑名，不包含存档文件）..."></textarea>
+
+            <div class="fb-actions">
+              <div class="btn-row">
+                <button class="btn-ghost btn-sm" id="btnFbRefreshLog">刷新读取日志</button>
+                <button class="btn-safe btn-sm" id="btnFbCopyLog">读取并复制日志</button>
+              </div>
+              <button class="btn-primary" id="btnFbSend">一键反馈并发送到开发者邮箱</button>
+            </div>
+          </div>
+
+          <div class="fb-status hidden" id="fbStatusBanner"></div>
+        </div>
+
+        <div class="card" style="margin-top:16px">
           <div class="card-title-row">
             <span class="card-title" style="margin:0">实时运行日志终端</span>
-            <div class="head-actions">
+            <div class="btn-row">
+              <button class="btn-safe btn-sm" id="btnTermCopyLog">复制脱敏日志</button>
+              <button class="btn-primary btn-sm" id="btnTermQuickFeedback">一键反馈问题</button>
               <button class="btn-ghost btn-sm" id="btnClearTerm">清屏</button>
               <button class="btn-ghost btn-sm" id="btnOpenLogs">打开日志目录</button>
             </div>
           </div>
-          <pre class="terminal" id="liveTerminal">[中国人能飞] 实时控制台就绪。点击“启动游戏”或“预热着色器”后将在此实时输出日志...</pre>
+          <pre class="terminal" id="liveTerminal">[中国人能飞 2.0] 三引擎融合控制台就绪。选择上方任意启动项并点击“启动游戏”即可实时查看输出...</pre>
         </div>
       </section>
     </main>
+  </div>
+
+  <!-- ==================== VERSION PICKER MODAL ==================== -->
+  <div class="modal-backdrop hidden" id="versionModal">
+    <div class="modal-card">
+      <div class="modal-head">
+        <div>
+          <h3 id="verModalTitle">选择内核版本</h3>
+          <p class="muted" id="verModalSub">正在从开源上游与本地仓库拉取可用版本...</p>
+        </div>
+        <div class="btn-row">
+          <button class="btn-ghost btn-sm" id="btnVerImportLocal">导入本地 EXE</button>
+          <button class="btn-ghost btn-sm" id="btnVerOpenUpstream">上游发布页</button>
+          <button class="btn-ghost btn-sm" id="btnVerRefresh">刷新列表</button>
+          <button class="link-btn" id="btnVerClose">✕ 关闭</button>
+        </div>
+      </div>
+      <div class="modal-warn hidden" id="verModalWarn"></div>
+      <div class="modal-body" id="verModalList"></div>
+    </div>
   </div>
 
   <div class="toast-wrap" id="toastWrap"></div>

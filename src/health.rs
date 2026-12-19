@@ -50,7 +50,13 @@ pub fn read_vodka_build_id(exe: &Path) -> (String, String) {
         let rest = &bytes[pos + needle.len()..];
         let end = rest.iter().position(|&b| b == b';').unwrap_or(rest.len().min(48));
         let id = String::from_utf8_lossy(&rest[..end]).to_string();
-        let label = if id.starts_with("v073zen5") {
+        let label = if id.starts_with("rdna141") || id.starts_with("c5764df12f19") {
+            "A卡专享 RDNA 中文内核 (v1.4.1-pre.4)".into()
+        } else if id.starts_with("v076zen5") {
+            "自研 v0.7.6 满血中文内核 (Zen 5)".into()
+        } else if id.starts_with("v076univ") {
+            "自研 v0.7.6 全平台中文内核 (x86-64-v3)".into()
+        } else if id.starts_with("v073zen5") {
             "自研极速中文定制内核 (Zen 5)".into()
         } else if id.starts_with("v073univ") {
             "自研全平台中文内核 (x86-64-v3)".into()
@@ -62,6 +68,14 @@ pub fn read_vodka_build_id(exe: &Path) -> (String, String) {
             format!("自定义内核 ({})", &id[..id.len().min(12)])
         };
         return (id, label);
+    }
+    if bytes.windows(b"LARP_W4_PLACED_SRV_CACHE".len()).any(|w| w == b"LARP_W4_PLACED_SRV_CACHE")
+        || bytes.windows(b"LARP_OVERLAY_PAD_CHORD".len()).any(|w| w == b"LARP_OVERLAY_PAD_CHORD")
+    {
+        return (
+            "lmb-v0.6.3".into(),
+            "满血终极版 LMB v0.6.3 原生中文内核".into(),
+        );
     }
     ("unknown".into(), "未知内核版本".into())
 }

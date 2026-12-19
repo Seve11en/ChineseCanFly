@@ -1,4 +1,4 @@
-// Vice Turbo Launcher — Frontend Controller (Pure ES6, Zero Dependencies)
+// 中国人能飞 2.0 — 三引擎融合启动器前端控制器 (Pure ES6, Zero Dependencies)
 (() => {
 let reqSeq = 1;
 const pending = new Map();
@@ -21,44 +21,53 @@ window.__viceResolve = (resp) => {
 
 const appState = {
   state: null,
+  engines: null,
   hardware: null,
-  sessions: [],
   running: false,
-  buildLabel: "",
-  buildId: "",
   swapCfg: null,
   bindingsCfg: null,
   listeningKey: null,
+  lastScan: null,
+  updateInfo: null,
+  modalEngineId: null,
+  modalVersions: [],
 };
 
-const ENV_META = [
-  { key: "LARP_RECORD_PRIORITY", title: "渲染录制提权（LARP_RECORD_PRIORITY）", safe: true, tag: "A卡防卡顿推荐", desc: "渲染录制阶段临时提升线程优先级，减少 A 卡与多核处理器上的绘制等待卡顿。" },
-  { key: "LARP_AMD_GLASS_PREPASS", title: "AMD 玻璃预通道开关（LARP_AMD_GLASS_PREPASS）", safe: true, tag: "A卡防卡死", desc: "留空即按 A 卡型号自动跳过易致卡死的玻璃预通道（仅排障时手动强开）。" },
-  { key: "LARP_HOST_FLOAT", title: "原生快速浮点（LARP_HOST_FLOAT）", safe: true, amdHide: true, tag: "进阶·默认关", desc: "英伟达原生浮点快速指令（高配新驱动可提帧；若遇 Device Removed 请关闭）。" },
-  { key: "LARP_SUN_TILE_PACK", title: "太阳阴影紧包（LARP_SUN_TILE_PACK）", safe: true, tag: "进阶·默认关", desc: "紧凑打包太阳阴影分块标志位，减少显存带宽占用（实验项，默认关）。" },
-  { key: "VODKA_BATCH_DETILE", title: "贴图批量解块（VODKA_BATCH_DETILE）", safe: true, tag: "进阶·默认关", desc: "批量化贴图去瓦片化波次，缓解高速开车卡顿（部分驱动易触发 TDR，默认关）。" },
-  { key: "VODKA_SCOPED_BARRIERS", title: "精准管线屏障（VODKA_SCOPED_BARRIERS）", safe: true, tag: "进阶·默认关", desc: "收窄管线屏障作用域提帧（部分显卡/老驱动易引发 Device Removed，默认关）。" },
-  { key: "LARP_TEXTURE_AT_CACHE", title: "贴图查表缓存（LARP_TEXTURE_AT_CACHE）", safe: true, tag: "进阶·默认关", desc: "录制线程缓存近期贴图查表结果，降低高绘制量场景处理器耗时。" },
-  { key: "LARP_UPLOAD_TAILS", title: "上传尾区复用（LARP_UPLOAD_TAILS）", safe: true, tag: "进阶·默认关", desc: "复用上传缓冲区尾部空闲空间，减少临时内存堆分配。" },
-  { key: "LARP_STRIPED_SWEEP", title: "分片清理加速（LARP_STRIPED_SWEEP）", safe: true, tag: "进阶·默认关", desc: "分片执行描述符清理，平滑高负载帧间尖峰。" },
-  { key: "LARP_SHADOW_PAD_ELIDE", title: "阴影冗余消除（LARP_SHADOW_PAD_ELIDE）", safe: true, tag: "进阶·默认关", desc: "消除冗余阴影缓冲区对齐填充拷贝（实验项，默认关）。" },
-  { key: "LARP_SHARPEN_RCAS_TILE", title: "共享内存锐化（LARP_SHARPEN_RCAS_TILE）", safe: true, tag: "进阶·默认关", desc: "开启共享内存分块锐化（配合超分锐化 0.2 效果最佳）。" },
-  { key: "LARP_HEAP_DIRECT", title: "直连堆模式（LARP_HEAP_DIRECT）", safe: false, tag: "实测掉帧·慎开", desc: "⚠️ 实测会将并行分片退化为单锁串行，显卡占用下降且掉帧，建议关闭！" },
-  { key: "LARP_KEEP_GRAPHICS_PIPELINES", title: "常驻基础管线（LARP_KEEP_GRAPHICS_PIPELINES）", safe: false, tag: "开机翻倍·慎开", desc: "⚠️ 常驻额外基础管线，实测启动时间翻倍且无明显提帧，建议关闭！" },
-  { key: "LARP_RT_FAST_TRACE", title: "全局光追快溯（LARP_RT_FAST_TRACE）", safe: false, tag: "慎开全部", desc: "⚠️ 默认仅优化顶层加速结构；强制全开会让底层加速结构暴涨并导致光追阴影破洞！" },
-];
+function escHtml(s) {
+  return String(s || "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function setVal(id, v) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const opts = [...el.options];
+  if (opts.some((o) => o.value === v)) {
+    el.value = v;
+    return;
+  }
+  // Numeric-equivalent match (e.g. "1" -> "1.0", "0" -> "0.0") so saved settings.ini always restores cleanly
+  const num = Number(v);
+  if (v !== "" && !Number.isNaN(num)) {
+    const hit = opts.find((o) => o.value !== "" && !Number.isNaN(Number(o.value)) && Number(o.value) === num);
+    if (hit) el.value = hit.value;
+  }
+}
 
 function toast(msg, isErr = false) {
   const wrap = document.getElementById("toastWrap");
+  if (!wrap) return;
   const el = document.createElement("div");
   el.className = "toast" + (isErr ? " err" : "");
   el.textContent = msg;
   wrap.appendChild(el);
-  setTimeout(() => el.remove(), 3400);
+  setTimeout(() => el.remove(), 3800);
 }
 
 function appendTerminal(line) {
   const term = document.getElementById("liveTerminal");
+  if (!term) return;
   if (term.textContent.length > 60000) {
     term.textContent = term.textContent.slice(-30000);
   }
@@ -75,12 +84,9 @@ window.__viceEvent = (name, payload) => {
     if (payload.device_removed) {
       const cb = document.getElementById("crashBanner");
       if (cb) cb.classList.remove("hidden");
-      toast("检测到显卡驱动重置（Device Removed），已弹出防崩溃一键修复引导！", true);
+      toast("检测到显卡驱动重置（Device Removed），已弹出防崩溃修复建议！", true);
     } else {
-      toast(`任务已结束 (${payload.kind}, exit=${payload.code})，正在自动刷新战报...`);
-    }
-    if (payload.kind === "play") {
-      refreshLogs();
+      toast(`进程已结束 (${payload.kind}, exit=${payload.code})`);
     }
   }
 };
@@ -88,10 +94,18 @@ window.__viceEvent = (name, payload) => {
 function switchTab(tabId) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
   document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tabId}`));
-  if (tabId === "analyzer" && appState.sessions.length === 0) refreshLogs();
   if (tabId === "bindings") refreshBindings();
   if (tabId === "saves") refreshSavesMods();
   if (tabId === "health") refreshHealth();
+}
+
+function activeEngineCard() {
+  if (!appState.engines || !appState.engines.engines) return null;
+  return (
+    appState.engines.engines.find((e) => e.id === appState.engines.active_engine) ||
+    appState.engines.engines[0] ||
+    null
+  );
 }
 
 function renderRunButtons() {
@@ -99,15 +113,18 @@ function renderRunButtons() {
   const btnStop = document.getElementById("btnStopMain");
   const title = document.getElementById("btnLaunchTitle");
   const sub = document.getElementById("btnLaunchSub");
+  const card = activeEngineCard();
   if (appState.running) {
     btnPlay.disabled = true;
-    title.textContent = "运行中...";
-    sub.textContent = "可在“体检与终端”查看实时输出";
+    title.textContent = "游戏运行中...";
+    sub.textContent = "可在「体检与终端」查看实时输出";
     btnStop.classList.remove("hidden");
   } else {
     btnPlay.disabled = false;
     title.textContent = "启动游戏";
-    sub.textContent = "直接载入当前实测配置";
+    sub.textContent = card
+      ? `${card.title} · ${card.active_version || "未安装内核"}`
+      : "载入当前启动项";
     btnStop.classList.add("hidden");
   }
 }
@@ -123,388 +140,708 @@ function renderGpu(gpu) {
     document.getElementById("gpuMiniTemp").textContent = `${gpu.temp_c}°C`;
     const pct = Math.min(100, Math.round((gpu.vram_used_mb / Math.max(1, gpu.vram_total_mb)) * 100));
     document.getElementById("gpuMiniBar").style.width = `${pct}%`;
-    document.getElementById("gpuMiniVram").textContent = `${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(1)}G`;
-    document.getElementById("gpuMiniPower").textContent = `${gpu.power_w}瓦 · ${gpu.clock_mhz}兆`;
+    document.getElementById("gpuMiniVram").textContent = `${(gpu.vram_used_mb / 1024).toFixed(1)}/${(gpu.vram_total_mb / 1024).toFixed(1)} GB`;
+    document.getElementById("gpuMiniPower").textContent = `${gpu.power_w}W · ${gpu.clock_mhz}MHz`;
   } else {
     document.getElementById("gpuMiniTemp").textContent = "独显";
     document.getElementById("gpuMiniBar").style.width = "100%";
-    document.getElementById("gpuMiniVram").textContent = `显存 ${(gpu.vram_total_mb / 1024).toFixed(1)} (GB)`;
+    document.getElementById("gpuMiniVram").textContent = `显存 ${(gpu.vram_total_mb / 1024).toFixed(1)} GB`;
     document.getElementById("gpuMiniPower").textContent = "跨品牌兼容模式";
   }
 }
 
-function zhUpscalerName(u) {
-  const m = { dlss: "英伟达超分 (DLSS)", fsr: "通用超分 (FSR)", xess: "英特尔超分 (XeSS)", off: "原厂抗锯齿" };
-  return m[u] || u;
-}
-function zhModeName(m) {
-  const map = { native: "原生", "ultra quality": "超高", quality: "质量", balanced: "平衡", performance: "性能" };
-  return map[m] || m;
-}
-function zhFgName(f) {
-  const map = { off: "关闭", "2x": "二倍帧", "3x": "三倍帧", "4x": "四倍帧" };
-  return map[f] || f;
-}
-function zhReflexName(r) {
-  const map = { off: "关闭", on: "开启", boost: "强力增强" };
-  return map[r] || r;
+/* ==================== THREE CORE ENGINE CARDS ==================== */
+function shaBadgeHtml(status) {
+  if (status === "verified") return `<span class="tag tag-ok">SHA-256 已验签</span>`;
+  if (status === "mismatch") return `<span class="tag tag-bad">哈希异常·禁启</span>`;
+  if (status === "local") return `<span class="tag tag-info">本地就绪</span>`;
+  if (status === "locked") return `<span class="tag tag-locked">未点亮 · 仅限 Linux</span>`;
+  return `<span class="tag tag-warn">待安装</span>`;
 }
 
-function renderHardware(hw) {
-  if (!hw) return;
-  appState.hardware = hw;
-  if (hw.is_amd_edition) {
-    document.body.classList.add("amd-theme");
-    const sub = document.getElementById("brandSub");
-    if (sub) sub.textContent = "A卡专享版 (AMD v1.0.2)";
-    const k = document.getElementById("heroKicker");
-    if (k) k.textContent = "AMD RADEON 专享 · RDNA 分代自适应 · 零 N 卡库冲突";
-    const t = document.getElementById("heroTitle");
-    if (t) t.textContent = "中国人能飞 · A卡专享启动台";
-  }
-  const shortGpu = hw.gpu_name.replace("NVIDIA GeForce ", "");
-  const up = zhUpscalerName(hw.rec_upscaler);
-  const fgLabel = hw.is_amd_edition
-    ? "AMD 通用倍帧 (FSR / XeSS)"
-    : hw.supports_dlss_fg
-      ? "硬件双倍帧 (DLSS-G)"
-      : "通用双倍帧 (FSR)";
-  document.getElementById("hwTierBadge").textContent = hw.tier_badge;
-  document.getElementById("hwBannerText").textContent =
-    `本机识别：显卡（${shortGpu} · ${hw.vram_gb}G）· 处理器（${hw.cpu_name} · ${hw.cpu_threads} 线程）· 显示器 ${hw.monitor_width}×${hw.monitor_height} ${hw.monitor_hz} 赫兹`;
-  document.getElementById("presetSubText").textContent =
-    `已针对本机自动算档：推荐分辨率 ${hw.rec_resolution} · 安全显存上限 ${hw.rec_card_budget} 兆 · ${up} · ${fgLabel}（点击任意卡片或“智能匹配”立即生效）`;
+function renderEngines(engOv) {
+  if (!engOv) return;
+  appState.engines = engOv;
+  const grid = document.getElementById("engineGrid");
+  const linuxDock = document.getElementById("linuxPortDock");
+  const active = activeEngineCard();
 
-  document.getElementById("chipsRampage").innerHTML =
-    `<span>${hw.rec_resolution} 原生</span><span>${hw.rec_subrender_async} 线程稳帧异步</span><span>预算 ${hw.rec_card_budget} 兆</span>`;
-  document.getElementById("chipsQuality").innerHTML =
-    `<span>质量档超分</span><span>${hw.rec_subrender_async} 线程异步</span><span>${hw.vram_gb <= 8 ? "70% 视距防爆" : "80% 视距"}</span>`;
-  document.getElementById("chips60").innerHTML =
-    `<span>平衡档超分</span><span>${hw.rec_subrender_async} 线程异步</span><span>${hw.vram_gb <= 8 ? "8G 安全预算" : "低显存占用"}</span>`;
-  document.getElementById("chipsFg").innerHTML =
-    `<span>${hw.supports_dlss_fg ? "硬件双倍帧" : "通用双倍帧"}</span><span>${hw.monitor_hz} 赫兹适配</span><span>${hw.supports_reflex ? "低延迟开启" : "自动防撕裂"}</span>`;
-}
-
-function renderState(st) {
-  appState.state = st;
-  const ini = st.settings_ini || {};
-  const mode = ini.upscaler_mode || "native";
-  const fg = ini.frame_generation || "off";
-  const reflex = ini.reflex || "off";
-
-  // Show first-run setup banner if vodka.exe or game exe is missing
-  const banner = document.getElementById("setupBanner");
-  if (!st.has_vodka || !st.has_game_exe) {
-    banner.classList.remove("hidden");
-    const miss = [];
-    if (!st.has_vodka) miss.push("未找到 vodka.exe（请点击右侧选择启动器目录）");
-    if (!st.has_game_exe) miss.push("未找到 game_scarlett_master.exe（请选择游戏本体目录）");
-    document.getElementById("setupBannerDesc").textContent = miss.join("；");
-  } else {
-    banner.classList.add("hidden");
+  // Sidebar kernel status badge
+  const sideText = document.getElementById("sidebarKernelText");
+  const sideDot = document.getElementById("sidebarKernelDot");
+  if (active && sideText) {
+    sideText.textContent = active.installed
+      ? `${active.title} · ${active.active_version}`
+      : `${active.title}（待安装）`;
+    if (sideDot) {
+      sideDot.className = "dot " + (active.sha_status === "verified" ? "dot-green" : active.installed ? "dot-cyan" : "dot-gold");
+    }
   }
 
-  const presetNames = {
-    safe_mode: "🛡️ 防崩溃安全模式",
-    native_rampage: "原生画质抗压档",
-    quality_55: "高清质量流畅档",
-    native_60: "稳 60 帧无插帧档",
-    fg2x_highhz: "帧生成 2x 超顺滑档",
-    custom: "自定义配置",
-  };
+  const allEngines = engOv.engines || [];
+  const coreEngines = allEngines.filter((e) => !e.platform_only);
+  const linuxPorts = allEngines.filter((e) => e.platform_only === "linux");
 
-  document.getElementById("heroSummary").textContent =
-    `当前启用【${presetNames[st.active_preset] || "自定义配置"}】 · 分辨率 ${st.resolution} · 超分 ${zhModeName(mode)} · 帧生成 ${zhFgName(fg)} · 低延迟 ${zhReflexName(reflex)} · 子渲染 ${st.subrender_workers} 线程`;
-
-  const tags = [
-    st.console === "series-s" ? "轻量主机档 (Series S)" : "高配主机档 (Series X)",
-    `显存上限 ${st.card_budget} 兆`,
-    st.allow_tearing ? "允许撕裂（低延迟）" : "限制撕裂",
-    st.simple_overlay ? "游戏内简版中文浮层 (F9/F10)" : "游戏内完整浮层 (F9/F10)",
-    `有效环境变量 ${Object.keys(st.env_flags || {}).length} 项`,
-  ];
-  document.getElementById("heroTags").innerHTML = tags.map((t) => `<span class="hero-tag">${t}</span>`).join("");
-  document.getElementById("stripGameDir").textContent = st.game_dir || "未配置（点击上方“更改路径”选择游戏本体目录）";
-
-  document.querySelectorAll(".preset-card").forEach((c) => {
-    c.classList.toggle("selected", c.dataset.preset === st.active_preset);
-  });
-
-  // Populate settings controls
-  setVal("cfgResolution", st.resolution);
-  setVal("cfgConsole", st.console);
-  setVal("iniUpscaler", ini.upscaler || (appState.hardware && appState.hardware.is_amd_edition ? "fsr" : "dlss"));
-  setVal("iniUpscalerMode", mode);
-  setVal("iniFrameGen", fg === "off" ? "__DELETE__" : fg);
-  setVal("iniFrameGenVendor", ini.frame_generator || (appState.hardware ? appState.hardware.rec_frame_generator : "fsr"));
-  setVal("iniReflex", reflex);
-  setVal("iniRR", ini.ray_reconstruction || "off");
-  setVal("iniSharpen", ini.upscaler_sharpening || "off");
-  setVal("iniDrawScale", ini.draw_scale || "__DELETE__");
-  setVal("iniDensity", ini.crowd_density || "__DELETE__");
-
-  const tq = ini.tree_quality || "high";
-  const tt = ini.tree_tessellation_enabled || "on";
-  setVal("iniTree", tt === "on" ? "high_on" : tq === "low" ? "low_off" : "med_off");
-
-  const hdr = ini.hdr || "on";
-  const blur = ini.motion_blur || "off";
-  setVal("iniHdrBlur", hdr === "on" ? (blur === "on" ? "hdr_on_blur_on" : "hdr_on_blur_off") : "hdr_off_blur_off");
-
-  setVal("cfgSubrender", String(st.subrender_workers));
-  document.getElementById("cfgCardBudget").value = st.card_budget;
-  setVal("cfgRt", st.rt);
-  setVal("cfgDsStrength", st.ds_trigger_strength || "strong");
-  document.getElementById("cfgExtraArgs").value = st.extra_game_args || "";
-  document.getElementById("cfgAllowTearing").checked = !!st.allow_tearing;
-  document.getElementById("cfgSkipIntro").checked = !!st.skip_intro;
-  document.getElementById("cfgAsyncCompute").checked = !!st.async_compute;
-  document.getElementById("cfgPerfOverlay").checked = !!st.perf_overlay;
-  document.getElementById("cfgSimpleOverlay").checked = st.simple_overlay !== false;
-  document.getElementById("cfgDsTriggers").checked = !!st.ds_triggers;
-  document.getElementById("cfgDsHaptics").checked = !!st.ds_haptics;
-
-  // Render Env Shield
-  const envGrid = document.getElementById("envGrid");
-  const isAmdEd = !!(appState.hardware && appState.hardware.is_amd_edition);
-  envGrid.innerHTML = ENV_META.filter((m) => !(isAmdEd && m.amdHide)).map((m) => {
-    const val = (st.env_flags || {})[m.key];
-    const on = !!val && val !== "0" && val !== "off";
-    return `
-      <div class="env-item ${m.safe ? "" : "warn-card"}">
-        <div class="env-top">
-          <label class="chk-row">
-            <input type="checkbox" class="env-chk" data-key="${m.key}" ${on ? "checked" : ""} />
-            <span class="env-key">${m.title || m.key}</span>
-          </label>
-          <span class="env-tag ${m.safe ? "tag-ok" : "tag-bad"}">${m.tag}</span>
+  if (grid) {
+    grid.innerHTML = coreEngines.map((e) => {
+      const isActive = e.id === engOv.active_engine;
+      const shaShort = e.sha256 ? `${e.sha256.slice(0, 12)}...` : "尚未安装内核文件";
+      const verLabel = e.installed ? e.active_version : "点击下方选版本或一键升级";
+      const instCnt = (e.installed_versions || []).length;
+      const hwRecTag = e.is_hw_recommended
+        ? `<span class="tag tag-ok" title="${escHtml(e.hw_recommend_reason)}">★ 本机推荐</span>`
+        : "";
+      const activeTag = isActive
+        ? `<span class="tag tag-info">当前启用</span>`
+        : `<span class="tag badge-neutral">${escHtml(e.badge)}</span>`;
+      return `
+        <div class="engine-card ${isActive ? "active" : ""}" data-engine-id="${escHtml(e.id)}">
+          <div class="engine-head">
+            <div class="engine-title">${escHtml(e.title)}</div>
+            <div class="btn-row" style="gap:5px">${hwRecTag}${activeTag}</div>
+          </div>
+          <div class="engine-sub">${escHtml(e.subtitle)}</div>
+          <div class="engine-meta">
+            <div class="engine-meta-row">
+              <span class="engine-ver-text" title="${escHtml(verLabel)}">${escHtml(verLabel)}</span>
+              ${shaBadgeHtml(e.sha_status)}
+            </div>
+            <div class="engine-meta-row">
+              <span class="muted" style="color:#93c5fd;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(e.adaptive_label)}">自适应：${escHtml(e.adaptive_label || e.version_family)}</span>
+            </div>
+            <div class="engine-meta-row">
+              <span class="engine-sha mono">SHA: ${escHtml(shaShort)}</span>
+              <span class="muted">本地 ${instCnt} 版</span>
+            </div>
+          </div>
+          <div class="engine-actions">
+            <button type="button" class="btn-safe btn-sm" data-act="upgrade" data-eid="${escHtml(e.id)}">⚡ 一键升级</button>
+            <button type="button" class="btn-ghost btn-sm" data-act="versions" data-eid="${escHtml(e.id)}">☰ 一键选版本</button>
+          </div>
         </div>
-        <div class="env-desc">${m.desc}</div>
+      `;
+    }).join("");
+
+    grid.querySelectorAll(".engine-card").forEach((el) => {
+      el.addEventListener("click", async (ev) => {
+        if (ev.target.closest("button")) return;
+        const eid = el.dataset.engineId;
+        if (!eid || eid === engOv.active_engine) return;
+        try {
+          const res = await invoke("select_engine", { engine_id: eid });
+          renderState(res.state);
+          renderEngines(res.engines);
+          const cur = activeEngineCard();
+          toast(`已切换【${cur?.title || eid}】底层参数已按版本自适应（已保留你的手动分辨率/插帧/锁帧）`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+
+    grid.querySelectorAll('button[data-act="upgrade"]').forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        runEngineUpgrade(btn.dataset.eid, btn);
+      });
+    });
+
+    grid.querySelectorAll('button[data-act="versions"]').forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openVersionModal(btn.dataset.eid);
+      });
+    });
+  }
+
+  if (linuxDock) {
+    const hostLabel = (engOv.host_os || "windows").toUpperCase();
+    linuxDock.innerHTML = linuxPorts.map((e) => {
+      const lit = Boolean(e.platform_supported);
+      const isActive = lit && e.id === engOv.active_engine;
+      const stateClass = lit ? (isActive ? "lit active" : "lit") : "unlit";
+      const ledClass = lit ? "port-led lit" : "port-led off";
+      const statusBadge = !lit
+        ? `<span class="tag tag-locked">未点亮 · 仅限 Linux（当前 ${escHtml(hostLabel)}）</span>`
+        : isActive
+          ? `<span class="tag tag-info">Linux 已点亮 · 当前启用</span>`
+          : `<span class="tag tag-ok">Linux 已点亮 · 可切换</span>`;
+      const hwRecTag = lit && e.is_hw_recommended
+        ? `<span class="tag tag-ok" title="${escHtml(e.hw_recommend_reason)}">★ 本机推荐</span>`
+        : "";
+      const verText = !lit
+        ? "等待 Linux 环境点亮（需 Linux + AVX2 + AMD RDNA 2/3/4）"
+        : e.installed
+          ? `当前版本：${e.active_version}`
+          : "已点亮，可从 Radicle 拉取源码或选择提交版本";
+      return `
+        <div class="linux-port-card ${stateClass}" data-engine-id="${escHtml(e.id)}" data-lit="${lit ? "1" : "0"}" title="${escHtml(lit ? e.adaptive_summary : e.platform_lock_reason)}">
+          <div class="linux-port-left">
+            <div class="linux-port-head">
+              <span class="${ledClass}" aria-hidden="true"></span>
+              <span class="linux-port-title">${escHtml(e.title)}</span>
+              <span class="tag tag-linux-chip">LINUX 独立端口</span>
+              ${hwRecTag}
+              ${statusBadge}
+            </div>
+            <div class="linux-port-sub">${escHtml(e.subtitle)}</div>
+            <div class="linux-port-meta">
+              <span class="mono">Radicle: ${escHtml(e.radicle_id || e.repo_label)}</span>
+              <span class="linux-port-sep">·</span>
+              <span>${escHtml(verText)}</span>
+            </div>
+          </div>
+          <div class="linux-port-actions">
+            <button type="button" class="btn-safe btn-sm" data-act="upgrade" data-eid="${escHtml(e.id)}" ${lit ? "" : "disabled"} title="${lit ? "拉取最新提交并编译升级" : escHtml(e.platform_lock_reason)}">⚡ 一键升级</button>
+            <button type="button" class="btn-ghost btn-sm" data-act="versions" data-eid="${escHtml(e.id)}" ${lit ? "" : "disabled"} title="${lit ? "查看 Radicle 提交版本列表" : escHtml(e.platform_lock_reason)}">☰ 选版本</button>
+            <button type="button" class="btn-soft btn-sm" data-act="open-repo" data-url="${escHtml(e.releases_url)}" title="在浏览器打开官方 Radicle 项目页">↗ Radicle 仓库</button>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    linuxDock.querySelectorAll(".linux-port-card").forEach((el) => {
+      el.addEventListener("click", async (ev) => {
+        if (ev.target.closest("button")) return;
+        const eid = el.dataset.engineId;
+        const lit = el.dataset.lit === "1";
+        const cardObj = linuxPorts.find((x) => x.id === eid);
+        if (!lit) {
+          toast(cardObj?.platform_lock_reason || "该端口仅在 Linux 系统下点亮，当前系统为 Windows", true);
+          return;
+        }
+        if (!eid || eid === engOv.active_engine) return;
+        try {
+          const res = await invoke("select_engine", { engine_id: eid });
+          renderState(res.state);
+          renderEngines(res.engines);
+          const cur = activeEngineCard();
+          toast(`已切换【${cur?.title || eid}】`);
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+
+    linuxDock.querySelectorAll('button[data-act="upgrade"]').forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        runEngineUpgrade(btn.dataset.eid, btn);
+      });
+    });
+
+    linuxDock.querySelectorAll('button[data-act="versions"]').forEach((btn) => {
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        openVersionModal(btn.dataset.eid);
+      });
+    });
+
+    linuxDock.querySelectorAll('button[data-act="open-repo"]').forEach((btn) => {
+      btn.addEventListener("click", async (ev) => {
+        ev.stopPropagation();
+        const url = btn.dataset.url;
+        if (!url) return;
+        try {
+          await invoke("open_url", { url });
+        } catch (err) {
+          toast(err.message, true);
+        }
+      });
+    });
+  }
+
+  renderHeroSummary();
+  renderRunButtons();
+
+  // Keep preset subtitle & DLSS 5 status synced with active Engine × Version 3D adaptation
+  const presetSub = document.getElementById("presetSubText");
+  if (presetSub && active && active.adaptive_summary) {
+    presetSub.textContent = `${active.adaptive_summary}（切引擎保留手动分辨率/锁帧/插帧，点下方预设或「一键智能匹配」按当前版本重算）`;
+  }
+  const dlssBadge = document.getElementById("dlss5StatusBadge");
+  if (dlssBadge && active) {
+    if (!active.supports_dlss5) {
+      dlssBadge.textContent = `当前启动项（${active.title}）不使用 DLSS 5`;
+      dlssBadge.className = "tag badge-neutral";
+    } else if (appState.state) {
+      dlssBadge.textContent = appState.state.has_dlss5_nr_dll ? "已检测到 nvngx_dlssnr.dll" : "未检测到 DLSS 5 组件";
+      dlssBadge.className = "tag " + (appState.state.has_dlss5_nr_dll ? "tag-ok" : "tag-warn");
+    }
+  }
+  syncDlss5PresetButtons();
+}
+
+function getDlss5SystemRecommendation() {
+  const hw = appState.hardware || {};
+  const st = appState.state || {};
+  const card = activeEngineCard();
+  if (card && !card.supports_dlss5) {
+    return {
+      mode: "off",
+      hint: `推荐：关闭（当前启动项「${card.title}」不使用 DLSS 5）`,
+      toast: `当前启动项「${card.title}」不使用 DLSS 5，已为你关闭并还原默认！`,
+    };
+  }
+  if (hw.gpu_vendor && hw.gpu_vendor !== "nvidia") {
+    return {
+      mode: "off",
+      hint: "推荐：关闭（非 NVIDIA 显卡不支持 DLSS 5 神经渲染）",
+      toast: "检测到非 NVIDIA 显卡，已为你关闭 DLSS 5 并还原默认！",
+    };
+  }
+  if (!st.has_dlss5_nr_dll) {
+    return {
+      mode: "off",
+      hint: "推荐：关闭（当前目录未检测到 nvngx_dlssnr.dll 组件）",
+      toast: "未检测到 nvngx_dlssnr.dll 组件，已为你关闭 DLSS 5 并还原默认！",
+    };
+  }
+  if ((hw.vram_gb || 0) < 12) {
+    return {
+      mode: "off",
+      hint: `推荐：关闭（本机显存 ${hw.vram_gb || 8}G，关闭以保障稳帧防爆显存）`,
+      toast: `本机显存 ${hw.vram_gb || 8}G 偏紧，已为你关闭 DLSS 5 以保证稳帧！`,
+    };
+  }
+  return {
+    mode: "rec75",
+    hint: `推荐：75% 流畅预设（${(hw.gpu_name || "RTX").replace("NVIDIA GeForce ", "")} · ${hw.vram_gb}G 显存 + VODKA 支持）`,
+    toast: `已按本机 ${hw.vram_gb}G 显存与当前启动项自动匹配「75% 流畅预设」！`,
+  };
+}
+
+function syncDlss5PresetButtons() {
+  const nrOn = document.getElementById("iniNrOn")?.value || "off";
+  const scale = document.getElementById("iniNrScale")?.value || "100%";
+  const preset = document.getElementById("iniNrPreset")?.value || "1";
+  const style = document.getElementById("iniNrStyle")?.value || "0";
+
+  let activeBtnId = null;
+  if (nrOn !== "on") {
+    activeBtnId = "btnDlss5Reset";
+  } else if (style === "1" || preset === "2") {
+    activeBtnId = "btnDlss5Cinema";
+  } else if (scale === "75%" && preset === "1" && style === "0") {
+    activeBtnId = "btnDlss5Rec75";
+  }
+
+  for (const id of ["btnDlss5Reset", "btnDlss5Rec75", "btnDlss5Cinema"]) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    const isGreen = id === activeBtnId;
+    el.classList.toggle("btn-safe", isGreen);
+    el.classList.toggle("btn-ghost", !isGreen);
+  }
+
+  const hintEl = document.getElementById("dlss5RecHint");
+  if (hintEl) {
+    hintEl.textContent = getDlss5SystemRecommendation().hint;
+  }
+}
+
+async function runEngineUpgrade(engineId, btnEl) {
+  const orig = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "⏳ 升级中...";
+  }
+  toast("正在联网检测该启动项最新版本（自动优选国内镜像）...");
+  try {
+    const res = await invoke("upgrade_engine", { engine_id: engineId });
+    if (res.state) renderState(res.state);
+    if (res.engines) renderEngines(res.engines);
+    toast(res.message);
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = orig;
+    }
+  }
+}
+
+async function openVersionModal(engineId) {
+  appState.modalEngineId = engineId;
+  const modal = document.getElementById("versionModal");
+  const title = document.getElementById("verModalTitle");
+  const sub = document.getElementById("verModalSub");
+  const warn = document.getElementById("verModalWarn");
+  const list = document.getElementById("verModalList");
+  const card = (appState.engines?.engines || []).find((e) => e.id === engineId);
+
+  title.textContent = `${card ? card.title : engineId} · 一键选择版本`;
+  sub.textContent = `上游源：${card ? card.repo_label : ""} · 正在实时查询在线可用版本与本地已安装版本...`;
+  warn.classList.add("hidden");
+  list.innerHTML = `<div class="muted" style="padding:18px;text-align:center">⏳ 正在拉取开源仓库可用版本列表...</div>`;
+  modal.classList.remove("hidden");
+
+  try {
+    const res = await invoke("fetch_engine_versions", { engine_id: engineId });
+    appState.modalVersions = res.versions || [];
+    sub.textContent = `上游源：${card ? card.repo_label : ""} · 共发现 ${appState.modalVersions.length} 个可用版本（切换版本绝不触碰共享存档与 MOD）`;
+    if (res.warning) {
+      warn.textContent = res.warning;
+      warn.classList.remove("hidden");
+    }
+    renderModalVersionList();
+  } catch (e) {
+    list.innerHTML = `<div class="muted" style="padding:18px;color:#fca5a5">拉取失败：${escHtml(e.message)}</div>`;
+  }
+}
+
+function renderModalVersionList() {
+  const list = document.getElementById("verModalList");
+  const vers = appState.modalVersions || [];
+  if (vers.length === 0) {
+    list.innerHTML = `<div class="muted" style="padding:18px;text-align:center">暂未获取到可用版本，可点击右上角「导入本地 EXE」直接绑定内核文件。</div>`;
+    return;
+  }
+  list.innerHTML = vers.map((v, idx) => {
+    const statusTag = v.is_active
+      ? `<span class="tag tag-info">当前使用</span>`
+      : v.installed
+        ? `<span class="tag tag-ok">本地已装</span>`
+        : `<span class="tag badge-neutral">在线可装</span>`;
+    const pinTag = v.is_pinned_verified
+      ? (v.sha_status === "verified" ? `<span class="tag tag-ok">官方验签</span>` : `<span class="tag tag-warn">强制验签</span>`)
+      : "";
+    const metaParts = [
+      v.published_at ? `日期：${v.published_at}` : "",
+      v.size_mb > 0 ? `${v.size_mb} MB` : "",
+      v.source ? `来源：${v.source}` : "",
+      v.sha256 ? `SHA256: ${v.sha256.slice(0, 12)}` : "",
+    ].filter(Boolean).join(" · ");
+    const btnLabel = v.is_active ? "当前版本" : v.installed ? "一键切换" : "一键下载并切换";
+    return `
+      <div class="ver-row ${v.is_active ? "active-ver" : ""}">
+        <div class="ver-info">
+          <div class="ver-title">
+            <span>${escHtml(v.tag)}</span>
+            <span class="muted" style="font-weight:500">${escHtml(v.name !== v.tag ? v.name : "")}</span>
+            ${statusTag}${pinTag}
+          </div>
+          <div class="ver-meta">${escHtml(metaParts)}</div>
+          ${v.notes ? `<div class="ver-notes" title="${escHtml(v.notes)}">${escHtml(v.notes)}</div>` : ""}
+        </div>
+        <button type="button" class="${v.is_active ? "btn-ghost" : v.installed ? "btn-safe" : "btn-primary"} btn-sm"
+          ${v.is_active ? "disabled" : ""} onclick="window.applyModalVersion(${idx}, this)">${btnLabel}</button>
       </div>
     `;
   }).join("");
 }
 
-function setVal(id, val) {
-  const el = document.getElementById(id);
-  if (!el) return;
-  if ([...el.options].some((o) => o.value === val)) el.value = val;
-}
-
-/* ==================== LOG ANALYZER ==================== */
-async function refreshLogs() {
+window.applyModalVersion = async (idx, btnEl) => {
+  const v = appState.modalVersions[idx];
+  const eid = appState.modalEngineId;
+  if (!v || !eid) return;
+  const orig = btnEl.textContent;
+  btnEl.disabled = true;
+  btnEl.textContent = v.installed ? "切换中..." : "下载中...";
   try {
-    const data = await invoke("analyze_logs");
-    appState.sessions = data.sessions || [];
-    const selA = document.getElementById("selSessionA");
-    const selB = document.getElementById("selSessionB");
-
-    if (appState.sessions.length === 0) {
-      document.getElementById("analyzerKpis").innerHTML = `<div class="kpi-card"><div class="kpi-lbl">暂无日志</div><div class="kpi-sub">启动游戏游玩 30 秒以上后自动生成战报</div></div>`;
-      return;
-    }
-
-    const latest = appState.sessions[0];
-    document.getElementById("stripLastSession").textContent =
-      `第 ${latest.index} 局 ${latest.build_tag} · 均值 ${latest.avg_fps} 帧 · 低帧 ${latest.med_p99_ms} 毫秒 · 显存 ${(latest.max_card_mb / 1024).toFixed(2)} (GB)`;
-
-    const opts = appState.sessions.map((s) =>
-      `<option value="${s.index}">第 ${s.index} 局 · ${s.build_tag} · ${s.avg_fps} 帧 (${s.duration_sec}秒 · ${s.avg_draws}绘制)</option>`
-    ).join("");
-    selA.innerHTML = opts;
-    selB.innerHTML = `<option value="0">不对比（仅看主选局）</option>` + opts;
-    if (appState.sessions.length >= 2) {
-      selB.value = String(appState.sessions[1].index);
-    }
-    renderAnalyzer();
+    const res = await invoke("install_engine_version", {
+      engine_id: eid,
+      tag: v.tag,
+      name: v.name || v.tag,
+      download_url: v.download_url || "",
+    });
+    renderState(res.state);
+    renderEngines(res.engines);
+    toast(res.message);
+    document.getElementById("versionModal").classList.add("hidden");
   } catch (e) {
     toast(e.message, true);
+    btnEl.disabled = false;
+    btnEl.textContent = orig;
+  }
+};
+
+/* ==================== HARDWARE & STATE ==================== */
+function zhUpscalerName(u) {
+  return ({ dlss: "DLSS", fsr: "FSR 3.1", xess: "XeSS 2", off: "原厂 TAAU" })[u] || u;
+}
+function zhModeName(m) {
+  return ({ native: "原生 100%", "ultra quality": "超高", quality: "质量", balanced: "平衡", performance: "性能" })[m] || m;
+}
+function zhFgName(f) {
+  return ({ off: "关闭", "2x": "2倍插帧", "3x": "3倍插帧", "4x": "4倍插帧" })[f] || f;
+}
+
+function renderHeroSummary() {
+  const st = appState.state;
+  const card = activeEngineCard();
+  if (!st) return;
+  const ini = st.settings_ini || {};
+  const fg = ini.frame_generation || "off";
+  const fps = ini.frame_rate || "60";
+  const mode = ini.upscaler_mode || "native";
+  const up = ini.upscaler || "dlss";
+
+  const titleEl = document.getElementById("heroTitle");
+  const descEl = document.getElementById("heroSummary");
+  const tagsEl = document.getElementById("heroTags");
+  if (titleEl) {
+    titleEl.textContent = card ? `中国人能飞 · ${card.title}` : "中国人能飞 启动台";
+  }
+  if (descEl) {
+    descEl.textContent = card && card.installed
+      ? `当前内核版本：${card.active_version} ｜ 分辨率 ${st.resolution} · ${zhUpscalerName(up)} (${zhModeName(mode)}) · 锁帧 ${fps} FPS · 插帧${zhFgName(fg)}`
+      : "当前启动项尚未安装内核，请点击下方卡片「一键选版本」或「一键升级」获取。";
+  }
+  if (tagsEl) {
+    const tags = [
+      st.resolution,
+      st.rt === "hardware" ? "硬件光追" : "光追关",
+      `${zhUpscalerName(up)} · ${zhModeName(mode)}`,
+      `锁帧 ${fps} FPS`,
+      fg === "off" ? "零延迟无插帧" : zhFgName(fg),
+      ...(card ? card.effective_env_summary.slice(0, 2) : []),
+    ];
+    tagsEl.innerHTML = tags.map((t) => `<span>${escHtml(t)}</span>`).join("");
   }
 }
 
-function renderAnalyzer() {
-  const idA = Number(document.getElementById("selSessionA").value);
-  const idB = Number(document.getElementById("selSessionB").value);
-  const sA = appState.sessions.find((s) => s.index === idA);
-  const sB = idB ? appState.sessions.find((s) => s.index === idB) : null;
-  if (!sA) return;
+function renderHardware(hw) {
+  if (!hw) return;
+  appState.hardware = hw;
+  const shortGpu = hw.gpu_name.replace("NVIDIA GeForce ", "");
+  const ramStr = hw.ram_total_gb > 0
+    ? (hw.ram_speed_mt > 0 ? `${hw.ram_total_gb}G ${hw.ram_type} ${hw.ram_speed_mt}MT/s` : `${hw.ram_total_gb}G ${hw.ram_type || "内存"}`)
+    : "内存检测中";
+  const archTag = hw.cpu_arch_label ? ` · ${hw.cpu_arch_label}` : "";
+  document.getElementById("hwTierBadge").textContent = hw.tier_badge;
+  document.getElementById("hwBannerText").textContent =
+    `本机识别：${shortGpu} (${hw.vram_gb}G) · ${hw.cpu_name} (${hw.cpu_threads}T${archTag}) · ${ramStr} · ${hw.monitor_width}×${hw.monitor_height} ${hw.monitor_hz}Hz`;
+  document.getElementById("presetSubText").textContent =
+    `智能推荐：${hw.rec_resolution} · ${zhUpscalerName(hw.rec_upscaler)} · 显存自动预算 ${hw.rec_card_budget} MB`;
 
-  const lvColor = sA.max_vram_level === 0 ? "c-green" : sA.max_vram_level === 1 ? "c-gold" : "c-red";
-  document.getElementById("analyzerKpis").innerHTML = `
-    <div class="kpi-card"><div class="kpi-lbl">平均 / 中位帧率</div><div class="kpi-num c-cyan">${sA.avg_fps} 帧</div><div class="kpi-sub">中位 ${sA.med_fps} · 范围 ${sA.min_fps}~${sA.max_fps}</div></div>
-    <div class="kpi-card"><div class="kpi-lbl">百分之一低帧 (P99)</div><div class="kpi-num c-pink">${sA.med_p99_ms} 毫秒</div><div class="kpi-sub">高分位 ${sA.med_p95_ms} 毫秒 · 抖动 ${sA.med_jit95_ms} 毫秒</div></div>
-    <div class="kpi-card"><div class="kpi-lbl">大卡顿（超 65 毫秒）</div><div class="kpi-num ${sA.hitches > 60 ? "c-red" : "c-gold"}">${sA.hitches} 次</div><div class="kpi-sub">峰值尖峰 ${sA.max_hitch_ms} 毫秒 · 报错 ${sA.errors}</div></div>
-    <div class="kpi-card"><div class="kpi-lbl">峰值显存 / 压力等级</div><div class="kpi-num ${lvColor}">${(sA.max_card_mb / 1024).toFixed(2)} (GB)</div><div class="kpi-sub">压力 ${sA.max_vram_level} 级 · 搬运 ${sA.moved_count} · 丢弃 ${sA.dropped_count}</div></div>
-    <div class="kpi-card"><div class="kpi-lbl">绘制量 / 准备耗时</div><div class="kpi-num">${sA.avg_draws}</div><div class="kpi-sub">峰值 ${sA.max_draws} · 准备 ${sA.avg_prep_ms} 毫秒</div></div>
-  `;
+  const estMap = hw.preset_estimates || {};
+  document.querySelectorAll("#presetGrid .preset-card").forEach((card) => {
+    const est = estMap[card.dataset.preset];
+    if (!est) return;
+    const badgeEl = card.querySelector(".preset-badge");
+    if (badgeEl) {
+      badgeEl.textContent = est.badge_text;
+      badgeEl.className = "preset-badge " + (est.badge_kind === "rec" ? "badge-rec" : est.badge_kind === "tight" ? "badge-tight" : est.badge_kind === "warn" ? "badge-gold" : "badge-neutral");
+    }
+    const fpsEl = card.querySelector(".preset-fps");
+    if (fpsEl) fpsEl.innerHTML = `${escHtml(est.est_fps_main)} <span>${escHtml(est.est_fps_sub)}</span>`;
+    const descEl = card.querySelector("p");
+    if (descEl) descEl.textContent = est.desc;
+    const chipsEl = card.querySelector(".preset-chips");
+    if (chipsEl && Array.isArray(est.chips)) {
+      chipsEl.innerHTML = est.chips.map((c) => `<span>${escHtml(c)}</span>`).join("");
+    }
+  });
 
-  // Render SVG FPS Chart
-  renderFpsSvg(sA);
+  applyDynamicOptionRules(hw);
+  renderTroubleshootGuide(hw);
+}
 
-  // Render VRAM Pools
-  const poolMeta = {
-    Textures: ["贴图池", "#00e5ff"],
-    Copies: ["副本池", "#ff2e93"],
-    Streamed: ["流式池", "#a855f7"],
-    Geometry: ["几何池", "#ffb84d"],
-    RayTracing: ["光追池", "#22e58a"],
-    FedHeap: ["共享堆", "#60a5fa"],
-    Bind: ["绑定池", "#f472b6"],
-    Sharpen: ["锐化池", "#94a3b8"],
-  };
-  const entries = Object.entries(sA.pools || {}).sort((a, b) => b[1] - a[1]);
-  const maxP = Math.max(1, ...entries.map((e) => e[1]));
-  const statusBanner =
-    sA.max_vram_level === 0
-      ? `<div style="margin-bottom:10px;font-size:12px;color:#22e58a;font-weight:700">● 显存健康度极佳（零压力 · 零缺空间 · 渲染 ${sA.render_res} → ${sA.output_res}）</div>`
-      : `<div style="margin-bottom:10px;font-size:12px;color:#ff4d6d;font-weight:700">▲ 警告：检测到 ${sA.max_vram_level} 级显存高压（缺空间 ${sA.no_room} 次 · 搬运 ${sA.moved_mb} 兆）</div>`;
-
-  document.getElementById("vramPoolsWrap").innerHTML =
-    statusBanner +
-    entries
-      .map(([k, mb]) => {
-        const w = Math.round((mb / maxP) * 100);
-        const [zhName, col] = poolMeta[k] || [k, "#00e5ff"];
-        return `<div class="pool-row">
-          <span>${zhName}</span>
-          <div class="pool-bar"><div class="pool-fill" style="width:${w}%;background:${col}"></div></div>
-          <span class="mono" style="text-align:right">${mb} 兆</span>
-        </div>`;
-      })
-      .join("");
-
-  // Render Dual-Session Comparison Table
-  const bandLabels = ["< 8,000", "8,000–9,999", "10,000–12,999", "13,000+"];
-  const findBand = (s, lbl) => (s.bands || []).find((b) => b.label === lbl);
-
-  if (!sB) {
-    document.getElementById("compareTableWrap").innerHTML = `
-      <table class="cmp-table">
-        <thead><tr><th>绘制量区间</th><th>采样窗口</th><th>平均帧率</th><th>中位帧率</th><th>准备耗时</th><th>低帧耗时</th></tr></thead>
-        <tbody>
-          ${bandLabels
-            .map((lbl) => {
-              const b = findBand(sA, lbl);
-              if (!b) return "";
-              return `<tr><td><strong>${lbl}</strong></td><td>${b.windows} 窗</td><td class="c-cyan"><strong>${b.avg_fps} 帧</strong></td><td>${b.med_fps} 帧</td><td>${b.avg_prep_ms} 毫秒</td><td>${b.med_p99_ms} 毫秒</td></tr>`;
-            })
-            .join("")}
-        </tbody>
-      </table>`;
-  } else {
-    const diffFmt = (a, b, unit = "", lowerBetter = false) => {
-      const d = a - b;
-      const good = lowerBetter ? d < 0 : d > 0;
-      const cls = Math.abs(d) < 0.05 ? "" : good ? "diff-pos" : "diff-neg";
-      const sign = d > 0 ? "+" : "";
-      return `<span class="${cls}">${sign}${d.toFixed(2)}${unit}</span>`;
-    };
-    const rows = [
-      `<tr><td><strong>整体平均帧率</strong></td><td>${sA.avg_fps} 帧</td><td>${sB.avg_fps} 帧</td><td>${diffFmt(sA.avg_fps, sB.avg_fps, " 帧")}</td></tr>`,
-      `<tr><td><strong>整体中位帧率</strong></td><td>${sA.med_fps} 帧</td><td>${sB.med_fps} 帧</td><td>${diffFmt(sA.med_fps, sB.med_fps, " 帧")}</td></tr>`,
-      `<tr><td><strong>百分之一低帧耗时 (P99)</strong></td><td>${sA.med_p99_ms} 毫秒</td><td>${sB.med_p99_ms} 毫秒</td><td>${diffFmt(sA.med_p99_ms, sB.med_p99_ms, " 毫秒", true)}</td></tr>`,
-      `<tr><td><strong>超 65 毫秒大卡顿次数</strong></td><td>${sA.hitches} 次</td><td>${sB.hitches} 次</td><td>${diffFmt(sA.hitches, sB.hitches, " 次", true)}</td></tr>`,
-      `<tr><td><strong>显存搬运 / 丢弃</strong></td><td>${sA.moved_count} / ${sA.dropped_count}</td><td>${sB.moved_count} / ${sB.dropped_count}</td><td>${diffFmt(sA.moved_count, sB.moved_count, " 次搬运", true)}</td></tr>`,
-    ];
-    for (const lbl of bandLabels) {
-      const bA = findBand(sA, lbl);
-      const bB = findBand(sB, lbl);
-      if (bA || bB) {
-        rows.push(`<tr>
-          <td><strong>档位 ${lbl} 绘制</strong></td>
-          <td>${bA ? `${bA.avg_fps} 帧 <small class="muted">(低帧 ${bA.med_p99_ms}毫秒 · ${bA.windows}窗)</small>` : "—"}</td>
-          <td>${bB ? `${bB.avg_fps} 帧 <small class="muted">(低帧 ${bB.med_p99_ms}毫秒 · ${bB.windows}窗)</small>` : "—"}</td>
-          <td>${bA && bB ? diffFmt(bA.avg_fps, bB.avg_fps, " 帧") : "—"}</td>
-        </tr>`);
+function applyDynamicOptionRules(hw) {
+  const rules = (hw && hw.option_rules) || {};
+  const selectMap = [
+    ["cfgResolution", "resolution"],
+    ["cfgConsole", "console"],
+    ["cfgRt", "rt"],
+    ["iniUpscaler", "upscaler"],
+    ["iniFrameGen", "frame_generation"],
+    ["iniFrameGenVendor", "frame_generator"],
+    ["iniReflex", "reflex"],
+    ["iniRR", "ray_reconstruction"],
+  ];
+  for (const [elId, prefix] of selectMap) {
+    const sel = document.getElementById(elId);
+    if (!sel) continue;
+    for (const opt of sel.options) {
+      if (!opt.dataset.baseText) opt.dataset.baseText = opt.textContent;
+      const base = opt.dataset.baseText;
+      const r = rules[`${prefix}:${opt.value}`];
+      opt.disabled = false;
+      if (!r) {
+        opt.textContent = base;
+        opt.title = "";
+      } else if (r.status === "block") {
+        opt.disabled = true;
+        opt.textContent = `${base}（不可选）`;
+        opt.title = r.reason;
+      } else if (r.status === "warn") {
+        opt.textContent = `${base}（不建议）`;
+        opt.title = r.reason;
+      } else if (r.status === "rec") {
+        opt.textContent = `${base}（推荐）`;
+        opt.title = r.reason;
+      } else {
+        opt.textContent = base;
       }
     }
-    document.getElementById("compareTableWrap").innerHTML = `
-      <table class="cmp-table">
-        <thead><tr><th>对比维度</th><th>主选 第 ${sA.index} 局（${sA.build_tag}）</th><th>对照 第 ${sB.index} 局（${sB.build_tag}）</th><th>主选净差值</th></tr></thead>
-        <tbody>${rows.join("")}</tbody>
-      </table>`;
   }
 }
 
-function renderFpsSvg(s) {
-  const pts = s.series || [];
-  if (pts.length < 2) {
-    document.getElementById("fpsChartWrap").innerHTML = `<div class="muted">采样点不足</div>`;
+function renderTroubleshootGuide(hw) {
+  const wrap = document.getElementById("troubleGuideGrid");
+  if (!wrap) return;
+  const list = (hw && hw.troubleshoot_guide) || [];
+  if (list.length === 0) {
+    wrap.innerHTML = `<div class="muted">等待硬件分析完成...</div>`;
     return;
   }
-  const W = 540, H = 195, padL = 36, padR = 12, padT = 14, padB = 24;
-  const maxFps = Math.max(62, ...pts.map((p) => p.fps));
-  const xOf = (i) => padL + (i / (pts.length - 1)) * (W - padL - padR);
-  const yOf = (f) => padT + (1 - f / maxFps) * (H - padT - padB);
-
-  const linePts = pts.map((p, i) => `${xOf(i).toFixed(1)},${yOf(p.fps).toFixed(1)}`).join(" ");
-  const areaPts = `${xOf(0).toFixed(1)},${H - padB} ${linePts} ${xOf(pts.length - 1).toFixed(1)},${H - padB}`;
-
-  const grids = [20, 30, 40, 60].filter((v) => v <= maxFps).map((v) => {
-    const y = yOf(v).toFixed(1);
-    const col = v === 60 ? "rgba(34,229,138,0.35)" : "rgba(255,255,255,0.08)";
-    return `<line x1="${padL}" y1="${y}" x2="${W - padR}" y2="${y}" stroke="${col}" stroke-dasharray="4 4"/>
-            <text x="4" y="${Number(y) + 4}" fill="#8b95b5" font-size="10">${v}</text>`;
-  }).join("");
-
-  document.getElementById("fpsChartWrap").innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto">
-      <defs>
-        <linearGradient id="fpsGrad" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#00e5ff" stop-opacity="0.38"/>
-          <stop offset="100%" stop-color="#ff2e93" stop-opacity="0.02"/>
-        </linearGradient>
-      </defs>
-      ${grids}
-      <polygon points="${areaPts}" fill="url(#fpsGrad)"/>
-      <polyline points="${linePts}" fill="none" stroke="#00e5ff" stroke-width="2.4" stroke-linejoin="round"/>
-      <text x="${padL}" y="${H - 6}" fill="#8b95b5" font-size="10">0s</text>
-      <text x="${W - 44}" y="${H - 6}" fill="#8b95b5" font-size="10">${s.duration_sec}s</text>
-    </svg>`;
+  wrap.innerHTML = list.map((t) => `
+    <div class="trouble-card">
+      <div class="trouble-sym">⚠️ ${escHtml(t.symptom)}</div>
+      <div class="trouble-row"><span class="t-lbl t-close">先关闭：</span><span>${escHtml(t.close_first)}</span></div>
+      <div class="trouble-row"><span class="t-lbl t-open">再设置：</span><span>${escHtml(t.open_or_set)}</span></div>
+    </div>
+  `).join("");
 }
 
-/* ==================== KEYBINDINGS (STEAM GTA5) ==================== */
+function renderState(st) {
+  if (!st) return;
+  appState.state = st;
+  const ini = st.settings_ini || {};
+
+  // Setup banner only when game exe is missing
+  const setupBanner = document.getElementById("setupBanner");
+  if (setupBanner) {
+    setupBanner.classList.toggle("hidden", !!st.has_game_exe);
+  }
+
+  // Shared paths hub
+  document.getElementById("stripGameDir").textContent = st.game_dir || "未设置（点击更改或全盘识别）";
+  document.getElementById("stripDataDir").textContent = st.data_dir || "--";
+  document.getElementById("stripModsDir").textContent = st.mods_dir || "--";
+  document.getElementById("stripCacheDir").textContent = st.cache_dir || "--";
+  const isExtCache = st.cache_dir && st.root_dir && !st.cache_dir.toLowerCase().startsWith(st.root_dir.toLowerCase());
+  document.getElementById("btnResetLocalCache").classList.toggle("hidden", !isExtCache);
+
+  // Quick FG & FPS pills
+  const fgCur = ini.frame_generation && ini.frame_generation !== "off" ? ini.frame_generation : "__DELETE__";
+  document.querySelectorAll("#quickFgGroup .q-btn").forEach((b) => b.classList.toggle("active", b.dataset.fg === fgCur));
+  const fpsCur = ini.frame_rate || "60";
+  document.querySelectorAll("#quickFpsGroup .q-btn").forEach((b) => b.classList.toggle("active", b.dataset.fps === fpsCur));
+
+  // Preset cards highlight
+  document.querySelectorAll("#presetGrid .preset-card").forEach((c) => c.classList.toggle("selected", c.dataset.preset === st.active_preset));
+
+  // Settings form bindings (Basic Graphics + DLSS5 + HDR10)
+  setVal("cfgResolution", st.resolution || "2560x1440");
+  setVal("cfgRt", st.rt || "hardware");
+  setVal("cfgConsole", st.console || "series-s");
+  setVal("iniUpscaler", ini.upscaler || "dlss");
+  setVal("iniUpscalerMode", ini.upscaler_mode || "native");
+  setVal("iniFrameRate", ini.frame_rate || "60");
+  setVal("iniFrameGen", fgCur);
+  setVal("iniFrameGenVendor", ini.frame_generator || (appState.hardware?.rec_frame_generator || "fsr"));
+  setVal("iniReflex", ini.reflex || "off");
+
+  setVal("iniDrawScale", ini.draw_scale || "__DELETE__");
+  setVal("iniDensity", ini.crowd_density || "__DELETE__");
+  const treeVal = ini.tree_tessellation_enabled === "on" ? "high_on" : ini.tree_quality === "low" ? "low_off" : "med_off";
+  setVal("iniTree", treeVal);
+  setVal("iniSharpen", ini.upscaler_sharpening || "off");
+  setVal("iniRR", ini.ray_reconstruction || "off");
+  setVal("iniMotionBlur", ini.motion_blur || "off");
+  setVal("cfgDsStrength", st.ds_trigger_strength || "strong");
+  setVal("cfgOverlayTheme", st.overlay_theme || "cyber");
+
+  document.getElementById("cfgSkipIntro").checked = !!st.skip_intro;
+  document.getElementById("cfgAllowTearing").checked = !!st.allow_tearing;
+  document.getElementById("cfgPerfOverlay").checked = !!st.perf_overlay;
+  document.getElementById("cfgSimpleOverlay").checked = !!st.simple_overlay;
+  document.getElementById("cfgDsTriggers").checked = !!st.ds_triggers;
+  document.getElementById("cfgDsHaptics").checked = !!st.ds_haptics;
+
+  // DLSS 5 & HDR10
+  setVal("iniNrOn", ini.neural_rendering || "off");
+  setVal("iniNrScale", ini.neural_rendering_scale || "100%");
+  setVal("iniNrPreset", ini.neural_rendering_preset || "1");
+  setVal("iniNrStyle", ini.neural_rendering_style || "0");
+  setVal("iniNrIntensity", ini.neural_rendering_intensity || "1.0");
+  setVal("iniNrLocalTone", ini.neural_rendering_local_tone || "1.0");
+  setVal("iniNrLocalStruct", ini.neural_rendering_local_structure || "1.0");
+  setVal("iniNrSkin", ini.neural_rendering_skin_structure || "0.5");
+  setVal("iniNrColor", ini.neural_rendering_color || "1.0");
+  setVal("iniNrContrast", ini.neural_rendering_contrast || "1.0");
+  setVal("iniNrExposure", ini.neural_rendering_exposure || "0.0");
+  const gMask = (ini.neural_rendering_auto_mask || "on") === "off" ? "off" : "on";
+  const gUi = (ini.neural_rendering_ui_correction || "on") === "off" ? "off" : "on";
+  setVal("iniNrGuards", `${gMask}_${gUi}`);
+
+  const dlssBadge = document.getElementById("dlss5StatusBadge");
+  if (dlssBadge) {
+    dlssBadge.textContent = st.has_dlss5_nr_dll ? "已检测到 nvngx_dlssnr.dll" : "未检测到 DLSS 5 组件";
+    dlssBadge.className = "tag " + (st.has_dlss5_nr_dll ? "tag-ok" : "tag-warn");
+  }
+  syncDlss5PresetButtons();
+
+  setVal("iniHdrEnable", ini.hdr || "off");
+  setVal("iniHdrPeak", ini.hdr_peak_brightness || "__DELETE__");
+  setVal("iniHdrPaperWhite", ini.hdr_paper_white || "__DELETE__");
+  setVal("iniHdrBright", ini.hdr_brightness || "__DELETE__");
+  setVal("iniHdrBlack", ini.hdr_black_level || "__DELETE__");
+  setVal("cfgHdrMaxNits", String(st.hdr_max_nits || 0));
+
+  const hw = appState.hardware;
+  const hdrBadge = document.getElementById("hdrDxgiBadge");
+  const hdrDetail = document.getElementById("hdrDxgiDetail");
+  if (hw && hdrBadge && hdrDetail) {
+    if (hw.hdr_supported) {
+      hdrBadge.textContent = hw.hdr_active ? "系统 HDR 已开启" : "显示器支持 HDR10";
+      hdrBadge.className = "tag " + (hw.hdr_active ? "tag-ok" : "tag-warn");
+      hdrDetail.textContent = `DXGI 检测峰值亮度：${hw.hdr_max_nits || 1000} nits（${hw.hdr_active ? "可直接开启 HDR10" : "请先在 Windows 显示设置中打开 HDR"}）`;
+    } else {
+      hdrBadge.textContent = "SDR 显示器";
+      hdrBadge.className = "tag badge-neutral";
+      hdrDetail.textContent = "当前显示器未报告 HDR10 支持，建议保持关闭（SDR）。";
+    }
+  }
+
+  renderHeroSummary();
+}
+
+/* ==================== KEYBINDINGS ==================== */
 const BIND_GROUPS = [
   {
-    title: "🚶 步行与战斗（侠盗猎车五核心操控）",
+    title: "步行与战斗（侠盗猎车五核心操控）",
     items: [
-      { key: "MoveUp", label: "前进 / 载具油门", sub: "常规移动" },
-      { key: "MoveDown", label: "后退 / 刹车倒车", sub: "常规移动" },
-      { key: "MoveLeft", label: "向左移动 / 左转", sub: "常规移动" },
-      { key: "MoveRight", label: "向右移动 / 右转", sub: "常规移动" },
+      { key: "MoveUp", label: "前进 / 油门", sub: "常规移动" },
+      { key: "MoveDown", label: "后退 / 刹车", sub: "常规移动" },
+      { key: "MoveLeft", label: "向左 / 左转", sub: "常规移动" },
+      { key: "MoveRight", label: "向右 / 右转", sub: "常规移动" },
       { key: "RT", label: "射击 / 开火", sub: "主开火键" },
       { key: "LT", label: "瞄准 / 聚焦", sub: "主瞄准键" },
-      { key: "Sprint", label: "自动冲刺键", sub: "按住奔跑省手" },
-      { key: "A", label: "奔跑 / 确认", sub: "手柄 A 键" },
-      { key: "X", label: "跳跃 / 攀爬", sub: "手柄 X 键" },
-      { key: "B", label: "换弹 / 返回取消", sub: "手柄 B 键" },
-      { key: "RB", label: "进入掩体", sub: "手柄 RB 键" },
-      { key: "LB", label: "武器轮盘", sub: "手柄 LB 键" },
+      { key: "Sprint", label: "自动冲刺键", sub: "按住奔跑" },
+      { key: "A", label: "奔跑 / 确认", sub: "手柄 A" },
+      { key: "X", label: "跳跃 / 攀爬", sub: "手柄 X" },
+      { key: "B", label: "换弹 / 返回", sub: "手柄 B" },
+      { key: "RB", label: "进入掩体", sub: "手柄 RB" },
+      { key: "LB", label: "武器轮盘", sub: "手柄 LB" },
       { key: "LS", label: "潜行 / 下蹲", sub: "左摇杆下压" },
       { key: "RS", label: "向后看", sub: "右摇杆下压" },
-      { key: "Focus", label: "特殊能力 / 专注", sub: "双摇杆同按" },
-      { key: "QuickThrow", label: "快速投掷 / 引爆", sub: "瞄准扔雷" },
-      { key: "SwitchShoulder", label: "切换左右肩视角", sub: "瞄准时切换" },
+      { key: "Focus", label: "特殊能力", sub: "双摇杆同按" },
+      { key: "QuickThrow", label: "快速投掷", sub: "瞄准扔雷" },
+      { key: "SwitchShoulder", label: "切换左右肩", sub: "瞄准切换" },
       { key: "Dive", label: "游泳下潜", sub: "水中专用" },
     ],
   },
   {
-    title: "🚗 载具驾驶与飞行（汽车 / 飞机）",
+    title: "载具驾驶与飞行",
     items: [
       { key: "Y", label: "上车 / 下车", sub: "载具进出" },
-      { key: "Horn", label: "汽车喇叭", sub: "GTA5 经典 E 键" },
+      { key: "Horn", label: "汽车喇叭", sub: "经典 E 键" },
       { key: "Handbrake", label: "手刹 / 漂移", sub: "陆地载具" },
       { key: "Headlights", label: "开关车灯", sub: "远近光灯" },
       { key: "VehicleAim", label: "车内探头瞄准", sub: "不误触刹车" },
-      { key: "AircraftPitchForward", label: "飞机机头下压", sub: "全键盘 Num8" },
-      { key: "AircraftPitchBack", label: "飞机机头上抬", sub: "全键盘 Num5" },
-      { key: "AircraftYawLeft", label: "飞机左偏航", sub: "方向舵左转" },
-      { key: "AircraftYawRight", label: "飞机右偏航", sub: "方向舵右转" },
+      { key: "AircraftPitchForward", label: "飞机机头下压", sub: "Num8" },
+      { key: "AircraftPitchBack", label: "飞机机头上抬", sub: "Num5" },
+      { key: "AircraftYawLeft", label: "飞机左偏航", sub: "方向舵左" },
+      { key: "AircraftYawRight", label: "飞机右偏航", sub: "方向舵右" },
       { key: "AircraftGear", label: "飞机起落架", sub: "收放起落架" },
     ],
   },
   {
-    title: "📱 界面、视角与交互",
+    title: "界面、视角与交互",
     items: [
       { key: "DpadRight", label: "场景交互 / 右键", sub: "互动触发" },
       { key: "View", label: "切换镜头视角", sub: "第一/三人称" },
@@ -512,7 +849,7 @@ const BIND_GROUPS = [
       { key: "DpadUp", label: "拿出手机 / 上键", sub: "方向上" },
       { key: "DpadDown", label: "快捷导航 / 下键", sub: "方向下" },
       { key: "DpadLeft", label: "载具菜单 / 左键", sub: "方向左" },
-      { key: "RightStickMouse", label: "鼠标模拟右摇杆", sub: "撬锁/小游戏" },
+      { key: "RightStickMouse", label: "鼠标模拟右摇杆", sub: "小游戏专用" },
     ],
   },
 ];
@@ -520,41 +857,19 @@ const BIND_GROUPS = [
 function zhKeyLabel(raw) {
   if (!raw || raw.toLowerCase() === "none") return "未绑定";
   const map = {
-    mouse1: "鼠标左键",
-    mouse2: "鼠标右键",
-    mouse3: "鼠标中键",
-    mouse4: "鼠标侧键4",
-    mouse5: "鼠标侧键5",
-    wheelup: "滚轮向上",
-    wheeldown: "滚轮向下",
-    space: "空格",
-    shift: "换挡 (Shift)",
-    lshift: "左换挡",
-    rshift: "右换挡",
-    ctrl: "控制 (Ctrl)",
-    lctrl: "左控制",
-    rctrl: "右控制",
-    alt: "交替 (Alt)",
-    capslock: "大写锁 (Caps)",
-    tab: "制表 (Tab)",
-    esc: "退出 (Esc)",
-    enter: "回车 (Enter)",
-    backspace: "退格",
-    up: "方向上 ↑",
-    down: "方向下 ↓",
-    left: "方向左 ←",
-    right: "方向右 →",
+    mouse1: "鼠标左键", mouse2: "鼠标右键", mouse3: "鼠标中键", mouse4: "侧键4", mouse5: "侧键5",
+    wheelup: "滚轮上", wheeldown: "滚轮下", space: "空格", shift: "Shift", lshift: "左Shift",
+    rshift: "右Shift", ctrl: "Ctrl", lctrl: "左Ctrl", rctrl: "右Ctrl", alt: "Alt",
+    capslock: "CapsLock", tab: "Tab", esc: "Esc", enter: "Enter", backspace: "退格",
+    up: "↑", down: "↓", left: "←", right: "→",
   };
-  return raw
-    .split(",")
-    .map((p) => {
-      const t = p.trim();
-      const low = t.toLowerCase();
-      if (map[low]) return map[low];
-      if (/^num\d$/i.test(t)) return `小键盘 ${t.slice(3)}`;
-      return t;
-    })
-    .join(" / ");
+  return raw.split(",").map((p) => {
+    const t = p.trim();
+    const low = t.toLowerCase();
+    if (map[low]) return map[low];
+    if (/^num\d$/i.test(t)) return `小键盘 ${t.slice(3)}`;
+    return t;
+  }).join(" / ");
 }
 
 function eventToBindToken(e) {
@@ -564,37 +879,12 @@ function eventToBindToken(e) {
   if (c.startsWith("Numpad") && /^Numpad\d$/.test(c)) return "Num" + c.slice(6);
   if (/^F([1-9]|1[0-2])$/.test(c)) return c;
   const codeMap = {
-    Space: "Space",
-    ShiftLeft: "Shift",
-    ShiftRight: "Shift",
-    ControlLeft: "Ctrl",
-    ControlRight: "Ctrl",
-    AltLeft: "Alt",
-    AltRight: "Alt",
-    Tab: "Tab",
-    CapsLock: "CapsLock",
-    Enter: "Enter",
-    Backspace: "Backspace",
-    ArrowUp: "Up",
-    ArrowDown: "Down",
-    ArrowLeft: "Left",
-    ArrowRight: "Right",
-    Insert: "Insert",
-    Home: "Home",
-    End: "End",
-    PageUp: "PageUp",
-    PageDown: "PageDown",
-    Minus: "Minus",
-    Equal: "Equals",
-    BracketLeft: "LBracket",
-    BracketRight: "RBracket",
-    Semicolon: "Semicolon",
-    Quote: "Quote",
-    Comma: "Comma",
-    Period: "Period",
-    Slash: "Slash",
-    Backquote: "Grave",
-    Backslash: "Backslash",
+    Space: "Space", ShiftLeft: "Shift", ShiftRight: "Shift", ControlLeft: "Ctrl", ControlRight: "Ctrl",
+    AltLeft: "Alt", AltRight: "Alt", Tab: "Tab", CapsLock: "CapsLock", Enter: "Enter", Backspace: "Backspace",
+    ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right", Insert: "Insert",
+    Home: "Home", End: "End", PageUp: "PageUp", PageDown: "PageDown", Minus: "Minus", Equal: "Equals",
+    BracketLeft: "LBracket", BracketRight: "RBracket", Semicolon: "Semicolon", Quote: "Quote",
+    Comma: "Comma", Period: "Period", Slash: "Slash", Backquote: "Grave", Backslash: "Backslash",
   };
   return codeMap[c] || null;
 }
@@ -609,11 +899,7 @@ async function refreshBindings() {
 function renderBindings(cfg) {
   appState.bindingsCfg = cfg;
   appState.listeningKey = null;
-
-  document.querySelectorAll(".bind-preset-card").forEach((c) => {
-    c.classList.toggle("selected", c.dataset.bindPreset === cfg.active_preset);
-  });
-
+  document.querySelectorAll(".bind-preset-card").forEach((c) => c.classList.toggle("selected", c.dataset.bindPreset === cfg.active_preset));
   document.getElementById("bindAimSens").value = cfg.aim_sensitivity;
   document.getElementById("lblAimSens").textContent = Number(cfg.aim_sensitivity).toFixed(4);
   setVal("bindSprintMode", cfg.sprint_mode || "tap");
@@ -632,11 +918,8 @@ function renderBindings(cfg) {
       ${g.items.map((it) => {
         const val = (cfg.keys || {})[it.key] || "none";
         return `<div class="bind-row">
-          <div>
-            <div class="bind-label">${it.label}</div>
-            <div class="bind-sub">${it.sub} (${it.key})</div>
-          </div>
-          <button class="keycap-btn" data-bind-key="${it.key}" title="点击后直接按新按键或鼠标">${zhKeyLabel(val)}</button>
+          <div><div class="bind-label">${it.label}</div><div class="bind-sub">${it.sub} (${it.key})</div></div>
+          <button class="keycap-btn" data-bind-key="${it.key}">${zhKeyLabel(val)}</button>
         </div>`;
       }).join("")}
     </div>
@@ -645,7 +928,10 @@ function renderBindings(cfg) {
   wrap.querySelectorAll(".keycap-btn").forEach((btn) => {
     btn.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      startListenKey(btn.dataset.bindKey, btn);
+      stopListenKey();
+      appState.listeningKey = btn.dataset.bindKey;
+      btn.classList.add("listening");
+      btn.textContent = "请按新键...";
     });
   });
 }
@@ -654,17 +940,9 @@ function stopListenKey() {
   appState.listeningKey = null;
   document.querySelectorAll(".keycap-btn.listening").forEach((b) => {
     b.classList.remove("listening");
-    const k = b.dataset.bindKey;
-    const val = (appState.bindingsCfg && appState.bindingsCfg.keys[k]) || "none";
+    const val = (appState.bindingsCfg && appState.bindingsCfg.keys[b.dataset.bindKey]) || "none";
     b.textContent = zhKeyLabel(val);
   });
-}
-
-function startListenKey(actionKey, btnEl) {
-  stopListenKey();
-  appState.listeningKey = actionKey;
-  btnEl.classList.add("listening");
-  btnEl.textContent = "请按新键...";
 }
 
 function applyCapturedToken(token) {
@@ -674,34 +952,23 @@ function applyCapturedToken(token) {
   stopListenKey();
   const btn = document.querySelector(`.keycap-btn[data-bind-key="${k}"]`);
   if (btn) btn.textContent = zhKeyLabel(token);
-  toast(`已暂存按键：${zhKeyLabel(token)}（点击右上角“保存全部键位”立即生效）`);
+  toast(`已暂存按键：${zhKeyLabel(token)}（点右上角“保存全部键位”立即生效）`);
 }
 
 window.addEventListener("keydown", (e) => {
   if (!appState.listeningKey) return;
-  e.preventDefault();
-  e.stopPropagation();
-  if (e.code === "Escape") {
-    stopListenKey();
-    return;
-  }
-  if (e.code === "Delete") {
-    applyCapturedToken("none");
-    return;
-  }
+  e.preventDefault(); e.stopPropagation();
+  if (e.code === "Escape") return stopListenKey();
+  if (e.code === "Delete") return applyCapturedToken("none");
   const tok = eventToBindToken(e);
   if (tok) applyCapturedToken(tok);
 }, true);
 
 window.addEventListener("mousedown", (e) => {
   if (!appState.listeningKey) return;
-  if (e.target && e.target.classList && e.target.classList.contains("keycap-btn") && e.target.classList.contains("listening")) {
-    return;
-  }
-  e.preventDefault();
-  e.stopPropagation();
-  const mMap = { 0: "Mouse1", 1: "Mouse3", 2: "Mouse2", 3: "Mouse4", 4: "Mouse5" };
-  const tok = mMap[e.button];
+  if (e.target?.classList?.contains("listening")) return;
+  e.preventDefault(); e.stopPropagation();
+  const tok = ({ 0: "Mouse1", 1: "Mouse3", 2: "Mouse2", 3: "Mouse4", 4: "Mouse5" })[e.button];
   if (tok) applyCapturedToken(tok);
 }, true);
 
@@ -720,7 +987,7 @@ async function saveBindingsAll() {
   try {
     const fresh = await invoke("save_bindings", { cfg });
     renderBindings(fresh);
-    toast("全部键位已写入 bindings.ini（游戏运行中自动实时生效）！");
+    toast("全部键位已写入 bindings.ini！");
   } catch (e) { toast(e.message, true); }
 }
 
@@ -729,162 +996,288 @@ async function refreshSavesMods() {
   try {
     const ov = await invoke("get_saves_mods");
     renderSavesMods(ov);
-  } catch (e) {
-    toast(e.message, true);
-  }
+  } catch (e) { toast(e.message, true); }
 }
 
 function renderSavesMods(ov) {
   appState.swapCfg = ov.swap_cfg;
-  document.getElementById("liveSaveStats").textContent = `（当前存档 ${ov.live_save_files} 文件 · ${ov.live_save_kb} KB）`;
+  document.getElementById("liveSaveStats").textContent = `（${ov.live_save_files} 文件 · ${ov.live_save_kb} KB）`;
 
   const bList = document.getElementById("backupList");
-  if (!ov.backups || ov.backups.length === 0) {
-    bList.innerHTML = `<div class="muted" style="padding:12px">暂无快照，点击右上角“创建存档快照”立即备份</div>`;
-  } else {
-    bList.innerHTML = ov.backups.map((b) => `
+  bList.innerHTML = (!ov.backups || ov.backups.length === 0)
+    ? `<div class="muted" style="padding:12px">暂无快照，点击右上角「创建存档快照」立即备份</div>`
+    : ov.backups.map((b) => `
       <div class="list-row">
         <div>
-          <div class="list-row-title">${b.name}</div>
-          <div class="list-row-sub">${b.modified} · ${b.file_count} 文件 · ${b.size_kb} KB</div>
+          <div class="list-row-title">${escHtml(b.name)}</div>
+          <div class="list-row-sub">${escHtml(b.modified)} · ${b.file_count} 文件 · ${b.size_kb} KB</div>
         </div>
-        <div class="head-actions">
-          <button class="btn-ghost btn-sm" onclick="restoreSave('${b.name}')">恢复</button>
-          <button class="btn-danger" onclick="deleteSave('${b.name}')">删除</button>
+        <div class="btn-row">
+          <button class="btn-ghost btn-sm" onclick="restoreSave('${escHtml(b.name)}')">恢复</button>
+          <button class="btn-danger btn-sm" onclick="deleteSave('${escHtml(b.name)}')">删除</button>
         </div>
       </div>`).join("");
-  }
 
   const mList = document.getElementById("modList");
-  if (!ov.mods || ov.mods.length === 0) {
-    mList.innerHTML = `<div class="muted" style="padding:12px">mods 目录暂无 .dll / .asi 插件</div>`;
-  } else {
-    mList.innerHTML = ov.mods.map((m) => `
+  mList.innerHTML = (!ov.mods || ov.mods.length === 0)
+    ? `<div class="muted" style="padding:12px">共享 mods 目录暂无 .dll / .asi 插件</div>`
+    : ov.mods.map((m) => `
       <div class="list-row">
         <div>
-          <div class="list-row-title">${m.name} <span class="env-tag ${m.enabled ? "tag-ok" : "tag-bad"}">${m.enabled ? "已启用" : "已禁用"}</span></div>
-          <div class="list-row-sub">${m.kind} · ${m.file_name} · ${m.size_kb} KB</div>
+          <div class="list-row-title">${escHtml(m.name)} <span class="tag ${m.enabled ? "tag-ok" : "tag-bad"}">${m.enabled ? "已启用" : "已禁用"}</span></div>
+          <div class="list-row-sub">${escHtml(m.kind)} · ${escHtml(m.file_name)} · ${m.size_kb} KB</div>
         </div>
-        <button class="btn-ghost btn-sm" onclick="toggleMod('${m.file_name}', ${!m.enabled})">${m.enabled ? "禁用" : "启用"}</button>
+        <button class="btn-ghost btn-sm" onclick="toggleMod('${escHtml(m.file_name)}', ${!m.enabled})">${m.enabled ? "禁用" : "启用"}</button>
       </div>`).join("");
-  }
 
   const sw = ov.swap_cfg;
   const wrap = document.getElementById("swapFormWrap");
-  if (!sw || !sw.exists) {
-    wrap.innerHTML = `<div class="muted">未检测到 protagonist-swap.ini</div>`;
-  } else {
-    wrap.innerHTML = `
+  wrap.innerHTML = (!sw || !sw.exists)
+    ? `<div class="muted">未检测到 protagonist-swap.ini</div>`
+    : `
       <label class="chk-row" style="grid-column:span 2"><input type="checkbox" id="swEnabled" ${sw.mod_enabled ? "checked" : ""}/><span>启用主角换模（mod = on）</span></label>
-      <label>女主替换角色（Lucia）<input class="input-text" id="swLucia" value="${sw.lucia}"/></label>
-      <label>女主服装编号<input class="input-text" id="swLuciaLook" value="${sw.lucia_look}"/></label>
-      <label>男主替换角色（Jason）<input class="input-text" id="swJason" value="${sw.jason}"/></label>
-      <label>男主服装编号<input class="input-text" id="swJasonLook" value="${sw.jason_look}"/></label>
+      <label>女主替换角色<input class="input-text" id="swLucia" value="${escHtml(sw.lucia)}"/></label>
+      <label>女主服装编号<input class="input-text" id="swLuciaLook" value="${escHtml(sw.lucia_look)}"/></label>
+      <label>男主替换角色<input class="input-text" id="swJason" value="${escHtml(sw.jason)}"/></label>
+      <label>男主服装编号<input class="input-text" id="swJasonLook" value="${escHtml(sw.jason_look)}"/></label>
       <label class="chk-row"><input type="checkbox" id="swWardrobe" ${sw.wardrobe ? "checked" : ""}/><span>允许衣柜/理发店</span></label>
       <label class="chk-row"><input type="checkbox" id="swPlaces" ${sw.swap_places ? "checked" : ""}/><span>过场同步替换</span></label>
     `;
-  }
 
   document.getElementById("btnOpenSaves").onclick = () => invoke("open_path", { path: ov.live_saves_dir });
   document.getElementById("btnOpenMods").onclick = () => invoke("open_path", { path: ov.mods_dir });
 }
 
 window.restoreSave = async (name) => {
-  try {
-    const res = await invoke("restore_save", { name });
-    renderSavesMods(res.overview);
-    toast(res.message);
-  } catch (e) { toast(e.message, true); }
+  try { const r = await invoke("restore_save", { name }); renderSavesMods(r.overview); toast(r.message); }
+  catch (e) { toast(e.message, true); }
 };
 window.deleteSave = async (name) => {
-  try {
-    const res = await invoke("delete_save_backup", { name });
-    renderSavesMods(res.overview);
-    toast(`已删除备份 ${name}`);
-  } catch (e) { toast(e.message, true); }
+  try { const r = await invoke("delete_save_backup", { name }); renderSavesMods(r.overview); toast(`已删除备份 ${name}`); }
+  catch (e) { toast(e.message, true); }
 };
 window.toggleMod = async (file_name, enable) => {
-  try {
-    const res = await invoke("toggle_mod", { file_name, enable });
-    renderSavesMods(res.overview);
-    toast(`${enable ? "已启用" : "已禁用"} ${file_name}`);
-  } catch (e) { toast(e.message, true); }
+  try { const r = await invoke("toggle_mod", { file_name, enable }); renderSavesMods(r.overview); toast(`${enable ? "已启用" : "已禁用"} ${file_name}`); }
+  catch (e) { toast(e.message, true); }
 };
 
-/* ==================== HEALTH CHECK ==================== */
-async function refreshHealth() {
-  const grid = document.getElementById("healthGrid");
-  if (grid && !grid.innerHTML.trim()) {
-    grid.innerHTML = `<div class="health-card" style="grid-column:span 3"><div class="health-name"><span class="dot dot-cyan"></span>正在并行体检 9 项运行环境与着色器缓存...</div></div>`;
+async function runPcSaveModScan(silentHome = false) {
+  const wrap = document.getElementById("scanResultsWrap");
+  const title = document.getElementById("scanResultsTitle");
+  const body = document.getElementById("scanResultsBody");
+  if (!silentHome) {
+    wrap.classList.remove("hidden");
+    title.textContent = "正在跨盘识别游戏本体、存档、MOD 与着色器...";
+    body.innerHTML = `<div class="muted" style="padding:10px">并行扫描全部磁盘中，请稍候...</div>`;
   }
   try {
-    const rep = await invoke("run_health");
-    renderHealth(rep);
-  } catch (e) { toast(e.message, true); }
+    const disc = await invoke("scan_pc_saves_mods");
+    appState.lastScan = disc;
+    renderScanDiscovery(disc);
+    if (silentHome) await handleAutoDiscoverResult(disc);
+    return disc;
+  } catch (e) {
+    if (!silentHome) {
+      body.innerHTML = `<div class="muted" style="color:#fca5a5">扫描失败：${escHtml(e.message)}</div>`;
+      toast("扫描失败: " + e.message, true);
+    }
+    return null;
+  }
 }
 
-function renderHealth(rep) {
-  if (rep.gpu) renderGpu(rep.gpu);
-  document.getElementById("sidebarKernelText").textContent = rep.build_label;
-  document.getElementById("healthGrid").innerHTML = (rep.items || []).map((it) => {
-    const dot = it.status === "ok" ? "dot-green" : it.status === "warn" ? "dot-gold" : "dot-red";
-    const act = it.action === "set_ultimate_power"
-      ? `<button class="btn-primary btn-sm" onclick="fixUltimatePower()">一键切换卓越性能</button>`
-      : "";
-    return `<div class="health-card">
-      <div class="health-top">
-        <div class="health-name"><span class="dot ${dot}"></span>${it.name}</div>
-        ${act}
-      </div>
-      <div class="health-detail">${it.detail}</div>
-    </div>`;
-  }).join("");
+async function handleAutoDiscoverResult(disc) {
+  const st = appState.state;
+  if (!disc || !st) return;
+  const games = disc.game_dirs || [];
+  const saves = disc.saves || [];
+  const packs = disc.mod_packs || [];
+  const caches = disc.shader_caches || [];
+
+  if (!st.has_game_exe && games.length > 0) {
+    try {
+      const res = await invoke("set_game_dir", { dir: games[0].path });
+      renderState(res.state);
+      toast(`已自动跨盘识别游戏本体（${games[0].drive} 盘）！`);
+    } catch (_) {}
+  }
+  const total = games.length + saves.length + packs.length + caches.length;
+  const nb = document.getElementById("noSaveBanner");
+  if (!nb) return;
+  if (total === 0) return nb.classList.add("hidden");
+
+  const parts = [];
+  if (games.length) parts.push(`游戏本体 ${games.length} 处`);
+  if (saves.length) parts.push(`存档 ${saves.length} 处`);
+  if (packs.length) parts.push(`MOD ${packs.length} 处`);
+  if (caches.length) parts.push(`着色器 ${caches.length} 处`);
+  document.getElementById("noSaveBannerTitle").textContent = `已跨盘自动识别本机资产（${(disc.elapsed_ms / 1000).toFixed(2)}s）`;
+  document.getElementById("noSaveBannerDesc").textContent = `发现：${parts.join(" · ")}，可一键继承到三引擎共享路径。`;
+  document.getElementById("btnQuickMigrateAll").classList.remove("hidden");
+  nb.classList.remove("hidden");
+}
+
+function renderScanDiscovery(disc) {
+  const games = disc.game_dirs || [];
+  const saves = disc.saves || [];
+  const packs = disc.mod_packs || [];
+  const caches = disc.shader_caches || [];
+  document.getElementById("scanResultsTitle").textContent =
+    `识别完成（${(disc.elapsed_ms / 1000).toFixed(2)}s）：游戏 ${games.length} · 存档 ${saves.length} · MOD ${packs.length} · 着色器 ${caches.length}`;
+
+  let html = "";
+  if (games.length) {
+    html += `<div class="list-stack" style="margin-bottom:10px">` + games.map((g, i) => `
+      <div class="list-row">
+        <div><div class="list-row-title">游戏本体 · ${escHtml(g.folder_name)} <span class="tag tag-info">${escHtml(g.drive)} 盘</span></div><div class="list-row-sub mono">${escHtml(g.path)}</div></div>
+        <button class="btn-primary btn-sm" onclick="bindDiscoveredGame(${i})">设为游戏目录</button>
+      </div>`).join("") + `</div>`;
+  }
+  if (saves.length) {
+    html += `<div class="list-stack" style="margin-bottom:10px">` + saves.map((s, i) => `
+      <div class="list-row">
+        <div><div class="list-row-title">存档 · ${escHtml(s.folder_name)} <span class="tag tag-ok">${escHtml(s.source_hint)}</span></div><div class="list-row-sub mono">${escHtml(s.path)}</div></div>
+        <button class="btn-safe btn-sm" onclick="importDiscoveredSave(${i})">导入共享存档</button>
+      </div>`).join("") + `</div>`;
+  }
+  if (packs.length) {
+    html += `<div class="list-stack" style="margin-bottom:10px">` + packs.map((p, i) => `
+      <div class="list-row">
+        <div><div class="list-row-title">MOD · ${p.mod_names.length} 个模组</div><div class="list-row-sub mono">${escHtml(p.mods_dir)}</div></div>
+        <button class="btn-safe btn-sm" onclick="importDiscoveredMods(${i})">导入共享 MOD</button>
+      </div>`).join("") + `</div>`;
+  }
+  if (caches.length) {
+    html += `<div class="list-stack">` + caches.map((c, i) => `
+      <div class="list-row">
+        <div><div class="list-row-title">着色器 · ${(c.size_mb / 1024).toFixed(2)} GB (${c.file_count} 文件)</div><div class="list-row-sub mono">${escHtml(c.path)}</div></div>
+        <button class="btn-ghost btn-sm" onclick="applyDiscoveredCache(${i})">设为共享着色器根</button>
+      </div>`).join("") + `</div>`;
+  }
+  document.getElementById("scanResultsBody").innerHTML = html || `<div class="muted">未在其他磁盘发现额外游戏资产。</div>`;
+}
+
+window.bindDiscoveredGame = async (i) => {
+  const item = appState.lastScan?.game_dirs?.[i]; if (!item) return;
+  try { const r = await invoke("set_game_dir", { dir: item.path }); renderState(r.state); toast(`已绑定游戏本体：${item.path}`); }
+  catch (e) { toast(e.message, true); }
+};
+window.importDiscoveredSave = async (i) => {
+  const item = appState.lastScan?.saves?.[i]; if (!item) return;
+  try { const r = await invoke("import_discovered_save", { path: item.path }); renderSavesMods(r.overview); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.importDiscoveredMods = async (i) => {
+  const item = appState.lastScan?.mod_packs?.[i]; if (!item) return;
+  try { const r = await invoke("import_discovered_mods", { path: item.mods_dir }); renderSavesMods(r.overview); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.applyDiscoveredCache = async (i) => {
+  const item = appState.lastScan?.shader_caches?.[i]; if (!item) return;
+  try { const r = await invoke("apply_shader_cache", { path: item.path }); renderState(r.state); if (r.engines) renderEngines(r.engines); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+
+/* ==================== HEALTH ==================== */
+async function refreshHealth() {
+  try {
+    const rep = await invoke("run_health");
+    if (rep.gpu) renderGpu(rep.gpu);
+    document.getElementById("healthGrid").innerHTML = (rep.items || []).map((it) => {
+      const dot = it.status === "ok" ? "dot-green" : it.status === "warn" ? "dot-gold" : "dot-red";
+      const act = it.action === "set_ultimate_power"
+        ? `<button class="btn-primary btn-sm" onclick="fixUltimatePower()">切换卓越性能</button>`
+        : "";
+      return `<div class="health-card">
+        <div class="health-top"><div class="health-name"><span class="dot ${dot}"></span>${escHtml(it.name)}</div>${act}</div>
+        <div class="health-detail">${escHtml(it.detail)}</div>
+      </div>`;
+    }).join("");
+  } catch (e) { toast(e.message, true); }
 }
 
 window.fixUltimatePower = async () => {
-  try {
-    const res = await invoke("set_ultimate_power");
-    renderHealth(res.report);
-    toast(res.message);
-  } catch (e) { toast(e.message, true); }
+  try { const r = await invoke("set_ultimate_power"); refreshHealth(); toast(r.message); }
+  catch (e) { toast(e.message, true); }
 };
 
-/* ==================== WIRING & BOOTSTRAP ==================== */
-async function saveAllSettings() {
+/* ==================== SETTINGS SAVE & QUICK CONTROLS ==================== */
+async function quickApplyFg(fgVal) {
   if (!appState.state) return;
   const st = JSON.parse(JSON.stringify(appState.state));
+  const hw = appState.hardware || {};
+  const ini = st.settings_ini || {};
+  const ini_patch = { frame_generation: fgVal };
+  if (fgVal !== "__DELETE__") {
+    if (!ini.frame_generator) ini_patch.frame_generator = hw.rec_frame_generator || "fsr";
+    if ((ini.upscaler || "off") === "off") ini_patch.upscaler = hw.rec_upscaler || "dlss";
+    if (hw.supports_reflex && (ini.reflex || "off") === "off") ini_patch.reflex = "on";
+  } else if (hw.supports_reflex) {
+    ini_patch.reflex = "off";
+  }
+  try {
+    const res = await invoke("save_all_settings", { state: st, ini_patch });
+    renderState(res.state);
+    toast(fgVal === "__DELETE__" ? "已关闭帧生成插帧（零延迟模式）" : `已一键切换帧生成插帧：${fgVal}`);
+  } catch (e) { toast(e.message, true); }
+}
+
+async function quickApplyFps(fpsVal) {
+  if (!appState.state) return;
+  const st = JSON.parse(JSON.stringify(appState.state));
+  const fpsNum = Number(fpsVal) || 60;
+  const ini_patch = { frame_rate: String(fpsVal), desired_fps: fpsNum <= 30 ? "30" : fpsNum <= 40 ? "40" : "60" };
+  try {
+    const res = await invoke("save_all_settings", { state: st, ini_patch });
+    renderState(res.state);
+    toast(`已锁定帧率上限：${fpsVal} FPS`);
+  } catch (e) { toast(e.message, true); }
+}
+
+function markSettingsDirty(isDirty) {
+  const btn = document.getElementById("btnSaveSettings");
+  if (!btn) return;
+  if (isDirty) {
+    btn.textContent = "● 保存全部修改（有未保存）";
+    btn.classList.remove("btn-safe");
+    btn.classList.add("btn-primary");
+  }
+}
+
+async function saveAllSettings(customToast = null) {
+  if (!appState.state) return false;
+  const btn = document.getElementById("btnSaveSettings");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ 正在写入磁盘...";
+  }
+  const st = JSON.parse(JSON.stringify(appState.state));
   st.resolution = document.getElementById("cfgResolution").value;
-  st.console = document.getElementById("cfgConsole").value;
-  st.subrender_workers = Number(document.getElementById("cfgSubrender").value);
-  st.card_budget = Number(document.getElementById("cfgCardBudget").value) || 11776;
   st.rt = document.getElementById("cfgRt").value;
+  st.console = document.getElementById("cfgConsole").value;
   st.ds_trigger_strength = document.getElementById("cfgDsStrength").value;
-  st.extra_game_args = document.getElementById("cfgExtraArgs").value.trim();
-  st.allow_tearing = document.getElementById("cfgAllowTearing").checked;
+  st.overlay_theme = document.getElementById("cfgOverlayTheme").value || "cyber";
+  st.hdr_max_nits = Number(document.getElementById("cfgHdrMaxNits").value || "0") || 0;
   st.skip_intro = document.getElementById("cfgSkipIntro").checked;
-  st.async_compute = document.getElementById("cfgAsyncCompute").checked;
+  st.allow_tearing = document.getElementById("cfgAllowTearing").checked;
   st.perf_overlay = document.getElementById("cfgPerfOverlay").checked;
   st.simple_overlay = document.getElementById("cfgSimpleOverlay").checked;
   st.ds_triggers = document.getElementById("cfgDsTriggers").checked;
   st.ds_haptics = document.getElementById("cfgDsHaptics").checked;
-
-  const env_flags = {};
-  document.querySelectorAll(".env-chk").forEach((chk) => {
-    if (chk.checked) {
-      env_flags[chk.dataset.key] = chk.dataset.key === "LARP_KEEP_GRAPHICS_PIPELINES" ? "base" : chk.dataset.key === "LARP_RT_FAST_TRACE" ? "all" : "1";
-    }
-  });
-  st.env_flags = env_flags;
+  st.env_flags = {};
 
   const treeVal = document.getElementById("iniTree").value;
-  const hbVal = document.getElementById("iniHdrBlur").value;
   const den = document.getElementById("iniDensity").value;
+  const nrGuards = (document.getElementById("iniNrGuards").value || "on_on").split("_");
+  const fpsRate = document.getElementById("iniFrameRate").value || "60";
+  const fpsNum = Number(fpsRate) || 60;
 
   const ini_patch = {
     upscaler: document.getElementById("iniUpscaler").value,
     upscaler_mode: document.getElementById("iniUpscalerMode").value,
+    frame_rate: fpsRate,
+    desired_fps: fpsNum <= 30 ? "30" : fpsNum <= 40 ? "40" : "60",
     frame_generation: document.getElementById("iniFrameGen").value,
-    frame_generator: document.getElementById("iniFrameGenVendor").value || (appState.hardware ? appState.hardware.rec_frame_generator : "fsr"),
+    frame_generator: document.getElementById("iniFrameGenVendor").value || "fsr",
     reflex: document.getElementById("iniReflex").value,
     ray_reconstruction: document.getElementById("iniRR").value,
     upscaler_sharpening: document.getElementById("iniSharpen").value,
@@ -893,246 +1286,604 @@ async function saveAllSettings() {
     traffic_density: den,
     tree_quality: treeVal === "high_on" ? "high" : treeVal === "low_off" ? "low" : "medium",
     tree_tessellation_enabled: treeVal === "high_on" ? "on" : "off",
-    hdr: hbVal.startsWith("hdr_on") ? "on" : "off",
-    motion_blur: hbVal.endsWith("blur_on") ? "on" : "off",
+    hdr: document.getElementById("iniHdrEnable").value || "off",
+    hdr_peak_brightness: document.getElementById("iniHdrPeak").value || "__DELETE__",
+    hdr_paper_white: document.getElementById("iniHdrPaperWhite").value || "__DELETE__",
+    hdr_brightness: document.getElementById("iniHdrBright").value || "__DELETE__",
+    hdr_black_level: document.getElementById("iniHdrBlack").value || "__DELETE__",
+    motion_blur: document.getElementById("iniMotionBlur").value || "off",
+    neural_rendering: document.getElementById("iniNrOn").value || "off",
+    neural_rendering_scale: document.getElementById("iniNrScale").value || "100%",
+    neural_rendering_preset: document.getElementById("iniNrPreset").value || "1",
+    neural_rendering_style: document.getElementById("iniNrStyle").value || "0",
+    neural_rendering_intensity: document.getElementById("iniNrIntensity").value || "1.0",
+    neural_rendering_local_tone: document.getElementById("iniNrLocalTone").value || "1.0",
+    neural_rendering_local_structure: document.getElementById("iniNrLocalStruct").value || "1.0",
+    neural_rendering_skin_structure: document.getElementById("iniNrSkin").value || "0.5",
+    neural_rendering_auto_mask: nrGuards[0] || "on",
+    neural_rendering_ui_correction: nrGuards[1] || "on",
+    neural_rendering_color: document.getElementById("iniNrColor").value || "1.0",
+    neural_rendering_contrast: document.getElementById("iniNrContrast").value || "1.0",
+    neural_rendering_exposure: document.getElementById("iniNrExposure").value || "0.0",
   };
-
   try {
     const res = await invoke("save_all_settings", { state: st, ini_patch });
     renderState(res.state);
-    toast("全部画质、引擎与环境变量已保存生效！");
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("btn-primary");
+      btn.classList.add("btn-safe");
+      btn.textContent = `✓ 已真实保存 (${res.saved_at || "已落盘"})`;
+    }
+    toast(customToast || `已真实写入磁盘并回读验证！(${res.saved_at || ""})`);
+    return true;
   } catch (e) {
-    toast(e.message, true);
+    if (btn) {
+      btn.disabled = false;
+      btn.classList.remove("btn-safe");
+      btn.classList.add("btn-primary");
+      btn.textContent = "保存全部修改";
+    }
+    toast("保存失败：" + e.message, true);
+    return false;
   }
 }
 
-window.onerror = (msg, src, line, col, err) => {
-  const h = document.getElementById("heroSummary");
-  if (h) h.textContent = `[JS ERROR] ${msg} (${line}:${col})`;
-};
+/* ==================== LAUNCHER SELF-UPDATE ==================== */
+async function checkForUpdate(manual = false) {
+  if (manual) toast("正在检查启动器最新版本...");
+  try {
+    const info = await invoke("check_update");
+    appState.updateInfo = info;
+    const banner = document.getElementById("updateBanner");
+    if (info.has_update) {
+      document.getElementById("updateBannerTitle").textContent = `发现启动器新版本 v${info.latest_version}（当前 v${info.current_version}）`;
+      document.getElementById("updateBannerDesc").textContent = info.release_notes || "无损热更新，保留全部三引擎、共享存档与 MOD。";
+      document.getElementById("btnDoAutoUpdate").classList.toggle("hidden", !info.launcher_zip_url);
+      document.getElementById("btnOpenQuark").classList.toggle("hidden", !info.quark_url);
+      banner.classList.remove("hidden");
+    } else if (manual) {
+      toast(info.error || `当前启动器已是最新 v${info.current_version}！`, !!info.error);
+    }
+  } catch (e) {
+    if (manual) toast("检查更新失败: " + e.message, true);
+  }
+}
 
+/* ==================== BOOTSTRAP ==================== */
 async function bootApp() {
-  document.querySelectorAll(".nav-btn").forEach((b) => {
-    b.addEventListener("click", () => switchTab(b.dataset.tab));
+  document.querySelectorAll(".nav-btn").forEach((b) => b.addEventListener("click", () => switchTab(b.dataset.tab)));
+
+  document.querySelectorAll("#settingsSubtabBar .subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#settingsSubtabBar .subtab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+      document.querySelectorAll("#tab-settings .subtab-panel").forEach((p) => p.classList.toggle("active", p.id === `subtab-${btn.dataset.subtab}`));
+    });
   });
 
-  document.querySelectorAll(".preset-card").forEach((card) => {
+  document.querySelectorAll("#quickFgGroup .q-btn").forEach((b) => b.addEventListener("click", () => quickApplyFg(b.dataset.fg)));
+  document.querySelectorAll("#quickFpsGroup .q-btn").forEach((b) => b.addEventListener("click", () => quickApplyFps(b.dataset.fps)));
+
+  document.querySelectorAll("#presetGrid .preset-card").forEach((card) => {
     card.addEventListener("click", async () => {
       try {
         const res = await invoke("apply_preset", { preset: card.dataset.preset });
         renderState(res.state);
-        toast(`已切换至【${card.querySelector("h3").textContent}】`);
+        if (res.engines) renderEngines(res.engines);
+        toast(`已按当前引擎版本套用【${card.querySelector("h3").textContent}】`);
       } catch (e) { toast(e.message, true); }
     });
   });
 
+  // Launch / Stop
   document.getElementById("btnLaunchMain").addEventListener("click", async () => {
     try {
       const res = await invoke("launch_game");
       appState.running = true;
       renderRunButtons();
-      appendTerminal(`[中国人能飞] 游戏已启动 (PID ${res.pid})...`);
+      const c = activeEngineCard();
+      appendTerminal(`[中国人能飞 2.0] 启动 [${c ? c.title : ""}] (PID ${res.pid})...`);
       toast(`游戏已启动 (PID ${res.pid})`);
     } catch (e) { toast(e.message, true); }
   });
-
   document.getElementById("btnStopMain").addEventListener("click", async () => {
-    try {
-      const res = await invoke("stop_process");
-      toast(res.message);
-    } catch (e) { toast(e.message, true); }
+    try { const r = await invoke("stop_process"); toast(r.message); }
+    catch (e) { toast(e.message, true); }
   });
 
-  document.getElementById("btnOpenRoot").addEventListener("click", () => {
-    if (appState.state) invoke("open_path", { path: appState.state.root_dir });
-  });
-  document.getElementById("btnOpenLogs").addEventListener("click", () => {
-    if (appState.state) invoke("open_path", { path: appState.state.root_dir + "\\logs" });
-  });
-  document.getElementById("btnQuickBackup").addEventListener("click", async () => {
-    try {
-      const res = await invoke("backup_saves", { label: "快捷备份" });
-      toast(`存档已备份至 ${res.folder}`);
-    } catch (e) { toast(e.message, true); }
-  });
-
-  const pickRootFlow = async () => {
-    try {
-      const r = await invoke("pick_folder", { title: "选择包含 vodka.exe 的启动器目录" });
-      if (r.path) {
-        const res = await invoke("set_root_dir", { dir: r.path });
-        if (res.build_label) document.getElementById("sidebarKernelText").textContent = res.build_label;
-        renderState(res.state);
-        refreshLogs();
-        refreshHealth();
-        toast("已切换启动器目录！");
-      }
-    } catch (e) { toast(e.message, true); }
-  };
-
-  const pickGameFlow = async () => {
-    try {
-      const r = await invoke("pick_folder", { title: "选择包含 game_scarlett_master.exe 的游戏本体目录" });
-      if (r.path) {
-        const res = await invoke("set_game_dir", { dir: r.path });
-        renderState(res.state);
-        toast("游戏本体目录已保存！");
-      }
-    } catch (e) { toast(e.message, true); }
-  };
-
-  document.getElementById("btnPickRoot").addEventListener("click", pickRootFlow);
-  document.getElementById("btnSetupVodka").addEventListener("click", pickRootFlow);
-  document.getElementById("btnSetupGame").addEventListener("click", pickGameFlow);
-  document.getElementById("btnPickGameDir").addEventListener("click", pickGameFlow);
-
-  const applySafeModeFlow = async () => {
-    try {
-      const res = await invoke("apply_preset", { preset: "safe_mode" });
-      renderState(res.state);
-      const cb = document.getElementById("crashBanner");
-      if (cb) cb.classList.add("hidden");
-      toast("已切换【🛡️ 防崩溃安全模式】：最低光追防挂死、关异步/HDR/实验开关并收紧显存预算！");
-    } catch (e) { toast(e.message, true); }
-  };
-
-  const clearCacheFlow = async () => {
-    try {
-      const res = await invoke("clear_shader_cache");
-      toast(res.message);
-      refreshHealth();
-    } catch (e) { toast(e.message, true); }
-  };
-
-  const exportDiagFlow = async () => {
-    try {
-      toast("正在打包硬件、配置与脱敏日志（绝不含存档）...");
-      const res = await invoke("export_diag_zip");
-      toast(res.message);
-    } catch (e) { toast(e.message, true); }
-  };
-
+  // Auto HW & Safe Mode
   document.getElementById("btnAutoHw").addEventListener("click", async () => {
     try {
-      const res = await invoke("apply_preset", { preset: "auto" });
-      renderState(res.state);
-      const reason = appState.hardware ? appState.hardware.rec_preset_reason : "已按本机硬件完成自适应匹配";
-      toast(reason);
+      const r = await invoke("apply_preset", { preset: "auto" });
+      renderState(r.state);
+      if (r.engines) renderEngines(r.engines);
+      toast(r.adaptive_summary || appState.hardware?.rec_preset_reason || "已完成本机 × 当前版本三维智能匹配");
     } catch (e) { toast(e.message, true); }
   });
-
-  document.getElementById("btnSafeMode").addEventListener("click", applySafeModeFlow);
-  document.getElementById("btnCrashSafe").addEventListener("click", applySafeModeFlow);
-  document.getElementById("btnCrashClearCache").addEventListener("click", clearCacheFlow);
-  document.getElementById("btnClearCacheHealth").addEventListener("click", clearCacheFlow);
-  document.getElementById("btnCrashExportDiag").addEventListener("click", exportDiagFlow);
-  document.getElementById("btnExportDiagHealth").addEventListener("click", exportDiagFlow);
-  document.getElementById("btnCrashDismiss").addEventListener("click", () => {
-    document.getElementById("crashBanner").classList.add("hidden");
-  });
-
-  document.getElementById("btnEnvClean").addEventListener("click", async () => {
+  const safeFlow = async () => {
     try {
-      const res = await invoke("set_env_profile", { profile: "clean" });
-      renderState(res.state);
-      toast("已清零全部底层实验环境变量（最稳防崩溃状态）！");
+      const r = await invoke("apply_preset", { preset: "safe_mode" });
+      renderState(r.state);
+      document.getElementById("crashBanner").classList.add("hidden");
+      toast("已切换防崩溃安全模式！");
     } catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("btnSafeMode").addEventListener("click", safeFlow);
+  document.getElementById("btnCrashSafe").addEventListener("click", safeFlow);
+
+  // Shared Path Pickers
+  const pickGame = async () => {
+    const r = await invoke("pick_folder", { title: "选择包含 game_scarlett_master.exe 的游戏本体目录" });
+    if (r.path) {
+      const res = await invoke("set_game_dir", { dir: r.path });
+      renderState(res.state);
+      toast("游戏本体目录已更新！");
+    }
+  };
+  document.getElementById("btnSetupGame").addEventListener("click", pickGame);
+  document.getElementById("btnPickGameDir").addEventListener("click", pickGame);
+  document.getElementById("btnSetupAutoScan").addEventListener("click", () => { switchTab("saves"); runPcSaveModScan(false); });
+
+  document.getElementById("btnPickDataDir").addEventListener("click", async () => {
+    const r = await invoke("pick_folder", { title: "选择三引擎共享的游戏存档（data）目录" });
+    if (r.path) {
+      const res = await invoke("set_shared_paths", { data_dir: r.path });
+      renderState(res.state);
+      if (res.engines) renderEngines(res.engines);
+      toast(res.message);
+    }
   });
-  document.getElementById("btnEnvTurbo").addEventListener("click", async () => {
+  document.getElementById("btnPickModsDir").addEventListener("click", async () => {
+    const r = await invoke("pick_folder", { title: "选择三引擎共享的 MOD（mods）目录" });
+    if (r.path) {
+      const res = await invoke("set_shared_paths", { mods_dir: r.path });
+      renderState(res.state);
+      if (res.engines) renderEngines(res.engines);
+      toast(res.message);
+    }
+  });
+  document.getElementById("btnPickCacheDir").addEventListener("click", async () => {
+    const r = await invoke("pick_folder", { title: "选择三引擎共享着色器根目录（内部自动分槽）" });
+    if (r.path) {
+      const res = await invoke("set_shared_paths", { cache_dir: r.path });
+      renderState(res.state);
+      if (res.engines) renderEngines(res.engines);
+      toast(res.message);
+    }
+  });
+  document.getElementById("btnOpenDataDir").addEventListener("click", () => appState.state && invoke("open_path", { path: appState.state.data_dir }));
+  document.getElementById("btnOpenModsDir").addEventListener("click", () => appState.state && invoke("open_path", { path: appState.state.mods_dir }));
+  document.getElementById("btnOpenRoot").addEventListener("click", () => appState.state && invoke("open_path", { path: appState.state.root_dir }));
+  document.getElementById("btnOpenLogs").addEventListener("click", () => appState.state && invoke("open_path", { path: appState.state.root_dir + "\\logs" }));
+  document.getElementById("btnResetLocalCache").addEventListener("click", async () => {
+    try { const r = await invoke("reset_shader_cache_local"); renderState(r.state); if (r.engines) renderEngines(r.engines); toast(r.message); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnPickRoot").addEventListener("click", async () => {
     try {
-      const res = await invoke("set_env_profile", { profile: "turbo" });
-      renderState(res.state);
-      toast("已启用实测进阶加速环境变量组合（如遇 Device Removed 请点左侧清零）！");
+      const r = await invoke("pick_folder", { title: "切换启动器工作目录" });
+      if (r.path) {
+        const res = await invoke("set_root_dir", { dir: r.path });
+        renderState(res.state);
+        if (res.engines) renderEngines(res.engines);
+        toast("已切换工作目录！");
+      }
     } catch (e) { toast(e.message, true); }
   });
 
-  document.getElementById("btnRefreshLogs").addEventListener("click", refreshLogs);
-  document.getElementById("selSessionA").addEventListener("change", renderAnalyzer);
-  document.getElementById("selSessionB").addEventListener("change", renderAnalyzer);
-  document.getElementById("btnSaveSettings").addEventListener("click", saveAllSettings);
+  // Version Picker Modal actions
+  document.getElementById("btnVerClose").addEventListener("click", () => document.getElementById("versionModal").classList.add("hidden"));
+  document.getElementById("versionModal").addEventListener("click", (e) => {
+    if (e.target.id === "versionModal") e.target.classList.add("hidden");
+  });
+  document.getElementById("btnVerRefresh").addEventListener("click", () => {
+    if (appState.modalEngineId) openVersionModal(appState.modalEngineId);
+  });
+  document.getElementById("btnVerOpenUpstream").addEventListener("click", () => {
+    const card = (appState.engines?.engines || []).find((e) => e.id === appState.modalEngineId);
+    if (card && card.releases_url) invoke("open_url", { url: card.releases_url });
+  });
+  document.getElementById("btnVerImportLocal").addEventListener("click", async () => {
+    const eid = appState.modalEngineId;
+    if (!eid) return;
+    try {
+      const picked = await invoke("pick_exe_file", { title: "选择要导入的本地内核 EXE 文件" });
+      if (!picked.path) return;
+      const res = await invoke("import_local_engine_exe", { engine_id: eid, path: picked.path });
+      renderState(res.state);
+      renderEngines(res.engines);
+      toast(res.message);
+      openVersionModal(eid);
+    } catch (e) { toast(e.message, true); }
+  });
 
-  // Keybindings events
+  // Settings & DLSS5 / HDR10 shortcuts
+  document.getElementById("btnSaveSettings").addEventListener("click", () => saveAllSettings());
+  document.querySelectorAll("#tab-settings select, #tab-settings input").forEach((el) => {
+    el.addEventListener("change", () => markSettingsDirty(true));
+  });
+  document.getElementById("btnSettingsAutoAll").addEventListener("click", async () => {
+    try {
+      const r = await invoke("apply_preset", { preset: "auto" });
+      renderState(r.state);
+      if (r.engines) renderEngines(r.engines);
+      toast(r.adaptive_summary || "已按本机硬件 × 当前引擎版本自动匹配画质！");
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnDlss5AutoMatch").addEventListener("click", async () => {
+    const rec = getDlss5SystemRecommendation();
+    if (rec.mode === "rec75") {
+      setVal("iniNrOn", "on"); setVal("iniNrScale", "75%"); setVal("iniNrPreset", "1"); setVal("iniNrStyle", "0");
+    } else {
+      setVal("iniNrOn", "off"); setVal("iniNrScale", "100%"); setVal("iniNrPreset", "1"); setVal("iniNrStyle", "0"); setVal("iniNrIntensity", "1.0");
+    }
+    syncDlss5PresetButtons();
+    await saveAllSettings(rec.toast);
+  });
+  document.getElementById("btnDlss5Reset").addEventListener("click", () => {
+    setVal("iniNrOn", "off"); setVal("iniNrScale", "100%"); setVal("iniNrPreset", "1"); setVal("iniNrStyle", "0"); setVal("iniNrIntensity", "1.0");
+    syncDlss5PresetButtons();
+    saveAllSettings("已关闭 DLSS 5 并还原默认，设置已真实落盘保存！");
+  });
+  document.getElementById("btnDlss5Rec75").addEventListener("click", () => {
+    setVal("iniNrOn", "on"); setVal("iniNrScale", "75%"); setVal("iniNrPreset", "1"); setVal("iniNrStyle", "0");
+    syncDlss5PresetButtons();
+    saveAllSettings("已启用 DLSS 5「75% 流畅预设」，设置已真实落盘保存！");
+  });
+  document.getElementById("btnDlss5Cinema").addEventListener("click", () => {
+    setVal("iniNrOn", "on"); setVal("iniNrScale", "75%"); setVal("iniNrPreset", "2"); setVal("iniNrStyle", "1");
+    syncDlss5PresetButtons();
+    saveAllSettings("已启用 DLSS 5「电影光影预设」，设置已真实落盘保存！");
+  });
+  for (const id of ["iniNrOn", "iniNrScale", "iniNrPreset", "iniNrStyle"]) {
+    document.getElementById(id)?.addEventListener("change", syncDlss5PresetButtons);
+  }
+  document.getElementById("btnHdrSyncDisplay").addEventListener("click", () => {
+    const nits = appState.hardware?.hdr_max_nits || 1000;
+    setVal("iniHdrEnable", appState.hardware?.hdr_active ? "on" : "off");
+    setVal("iniHdrPeak", String([400, 500, 600, 800, 1000, 1200, 1500, 2000, 3000, 4000].reduce((a, b) => Math.abs(b - nits) < Math.abs(a - nits) ? b : a)));
+    saveAllSettings();
+  });
+
+  // Bindings
   document.querySelectorAll(".bind-preset-card").forEach((card) => {
     card.addEventListener("click", async () => {
-      try {
-        const fresh = await invoke("apply_bindings_preset", { preset: card.dataset.bindPreset });
-        renderBindings(fresh);
-        toast(`已一键套用【${card.querySelector("h3").textContent}】并写入生效！`);
-      } catch (e) { toast(e.message, true); }
+      try { const f = await invoke("apply_bindings_preset", { preset: card.dataset.bindPreset }); renderBindings(f); toast("已一键套用经典键位！"); }
+      catch (e) { toast(e.message, true); }
     });
   });
   document.getElementById("bindAimSens").addEventListener("input", (e) => {
     document.getElementById("lblAimSens").textContent = Number(e.target.value).toFixed(4);
   });
   document.getElementById("btnSaveBindings").addEventListener("click", saveBindingsAll);
-  document.getElementById("btnOpenBindings").addEventListener("click", () => {
-    if (appState.state) invoke("open_path", { path: appState.state.root_dir });
-  });
+  document.getElementById("btnOpenBindings").addEventListener("click", () => appState.state && invoke("open_path", { path: appState.state.root_dir }));
 
+  // Saves / Mods / Scan
+  document.getElementById("btnQuickBackup").addEventListener("click", async () => {
+    try { const r = await invoke("backup_saves", { label: "快捷备份" }); toast(`共享存档已备份至 ${r.folder}`); }
+    catch (e) { toast(e.message, true); }
+  });
   document.getElementById("btnCreateBackup").addEventListener("click", async () => {
-    const label = document.getElementById("inpBackupLabel").value;
     try {
-      const res = await invoke("backup_saves", { label });
-      renderSavesMods(res.overview);
+      const label = document.getElementById("inpBackupLabel").value;
+      const r = await invoke("backup_saves", { label });
+      renderSavesMods(r.overview);
       document.getElementById("inpBackupLabel").value = "";
-      toast(`存档快照 ${res.folder} 创建成功！`);
+      toast(`快照 ${r.folder} 创建成功！`);
     } catch (e) { toast(e.message, true); }
   });
-
-  document.getElementById("btnSaveSwap").addEventListener("click", async () => {
-    if (!appState.swapCfg || !appState.swapCfg.exists) return;
-    const cfg = {
-      exists: true,
-      mod_enabled: document.getElementById("swEnabled").checked,
-      lucia: document.getElementById("swLucia").value.trim(),
-      lucia_look: document.getElementById("swLuciaLook").value.trim(),
-      jason: document.getElementById("swJason").value.trim(),
-      jason_look: document.getElementById("swJasonLook").value.trim(),
-      wardrobe: document.getElementById("swWardrobe").checked,
-      swap_places: document.getElementById("swPlaces").checked,
-    };
+  document.getElementById("btnScanPcSaves").addEventListener("click", () => runPcSaveModScan(false));
+  document.getElementById("btnCloseScanWrap").addEventListener("click", () => document.getElementById("scanResultsWrap").classList.add("hidden"));
+  document.getElementById("btnHomeScanSaves").addEventListener("click", () => {
+    switchTab("saves");
+    if (appState.lastScan) { document.getElementById("scanResultsWrap").classList.remove("hidden"); renderScanDiscovery(appState.lastScan); }
+    else runPcSaveModScan(false);
+  });
+  document.getElementById("btnQuickMigrateAll").addEventListener("click", async () => {
+    const d = appState.lastScan; if (!d) return;
     try {
-      const res = await invoke("save_protagonist_swap", { cfg });
-      renderSavesMods(res.overview);
-      toast("主角换模配置已保存！");
+      const r = await invoke("quick_migrate_all", {
+        game_dir: d.game_dirs?.[0]?.path || "",
+        save_path: d.saves?.[0]?.path || "",
+        mods_dir: d.mod_packs?.[0]?.mods_dir || "",
+        cache_dir: d.shader_caches?.[0]?.path || "",
+      });
+      renderState(r.state); renderSavesMods(r.overview);
+      document.getElementById("noSaveBanner").classList.add("hidden");
+      toast(r.message);
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnNoSaveDismiss").addEventListener("click", () => document.getElementById("noSaveBanner").classList.add("hidden"));
+  document.getElementById("btnSaveSwap").addEventListener("click", async () => {
+    if (!appState.swapCfg?.exists) return;
+    try {
+      const r = await invoke("save_protagonist_swap", {
+        cfg: {
+          exists: true,
+          mod_enabled: document.getElementById("swEnabled").checked,
+          lucia: document.getElementById("swLucia").value.trim(),
+          lucia_look: document.getElementById("swLuciaLook").value.trim(),
+          jason: document.getElementById("swJason").value.trim(),
+          jason_look: document.getElementById("swJasonLook").value.trim(),
+          wardrobe: document.getElementById("swWardrobe").checked,
+          swap_places: document.getElementById("swPlaces").checked,
+        },
+      });
+      renderSavesMods(r.overview);
+      toast("主角换模已保存！");
     } catch (e) { toast(e.message, true); }
   });
 
+  // Health & Cache Clear & Shaders Prepare
+  const clearCacheScope = async (scope) => {
+    try { const r = await invoke("clear_shader_cache", { scope }); toast(r.message); refreshHealth(); }
+    catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("btnClearCacheHealth").addEventListener("click", () => clearCacheScope("active"));
+  document.getElementById("btnCrashClearCache").addEventListener("click", () => clearCacheScope("active"));
+  document.getElementById("btnClearAllCacheHealth").addEventListener("click", () => clearCacheScope("all"));
+  const exportDiag = async () => {
+    try { toast("正在生成三引擎脱敏排障包..."); const r = await invoke("export_diag_zip"); toast(r.message); }
+    catch (e) { toast(e.message, true); }
+  };
+  document.getElementById("btnExportDiagHealth").addEventListener("click", exportDiag);
+  document.getElementById("btnCrashExportDiag").addEventListener("click", exportDiag);
+  document.getElementById("btnCrashDismiss").addEventListener("click", () => document.getElementById("crashBanner").classList.add("hidden"));
   document.getElementById("btnRunHealth").addEventListener("click", refreshHealth);
   document.getElementById("btnClearTerm").addEventListener("click", () => {
-    document.getElementById("liveTerminal").textContent = "[中国人能飞] 终端已清屏";
+    document.getElementById("liveTerminal").textContent = "[中国人能飞 2.0] 终端已清屏";
+  });
+
+  // Feedback Account (Register/Login ID + Email) & One-Click Log Report
+  let feedbackPreviewCache = null;
+
+  function setFeedbackBanner(msg, kind = "ok") {
+    const el = document.getElementById("fbStatusBanner");
+    if (!el) return;
+    if (!msg) {
+      el.classList.add("hidden");
+      el.textContent = "";
+      return;
+    }
+    el.className = "fb-status " + kind;
+    el.textContent = msg;
+  }
+
+  function renderFeedbackAccount(view) {
+    if (!view || !view.account) return;
+    const acc = view.account;
+    const badge = document.getElementById("fbAccountBadge");
+    const recv = document.getElementById("fbReceiverLine");
+    const authForm = document.getElementById("fbAuthForm");
+    const loggedPanel = document.getElementById("fbLoggedPanel");
+    const summary = document.getElementById("fbUserSummary");
+    const idInput = document.getElementById("fbInputId");
+    const emailInput = document.getElementById("fbInputEmail");
+
+    if (recv) {
+      recv.textContent = `反馈直达开发者双邮箱：${view.dev_primary_email}（抄送 ${view.dev_cc_email}）`;
+    }
+    if (idInput && acc.user_id && !idInput.value) idInput.value = acc.user_id;
+    if (emailInput && acc.email && !emailInput.value) emailInput.value = acc.email;
+
+    if (acc.logged_in && acc.user_id && acc.email) {
+      badge.className = "fb-badge online";
+      badge.textContent = `已登录 · ID：${acc.user_id}`;
+      authForm.classList.add("hidden");
+      loggedPanel.classList.remove("hidden");
+      const tail = acc.sent_count > 0
+        ? `（已反馈 ${acc.sent_count} 次 · 最近：${acc.last_feedback_at || "刚刚"}）`
+        : "（免密码已就绪，可一键发送脱敏日志）";
+      summary.textContent = `当前账号：ID：${acc.user_id} · 邮箱：${acc.email} ${tail}`;
+    } else {
+      badge.className = "fb-badge offline";
+      badge.textContent = "未登录邮箱";
+      authForm.classList.remove("hidden");
+      loggedPanel.classList.add("hidden");
+    }
+  }
+
+  async function refreshFeedbackAccount() {
+    try {
+      const view = await invoke("get_feedback_account");
+      renderFeedbackAccount(view);
+      if (view?.account?.logged_in) {
+        await refreshFeedbackLog(false);
+      }
+    } catch (_) {}
+  }
+
+  async function refreshFeedbackLog(showToast = false) {
+    const termText = document.getElementById("liveTerminal")?.textContent || "";
+    try {
+      const p = await invoke("read_feedback_log", { terminal_text: termText });
+      feedbackPreviewCache = p;
+      const stats = document.getElementById("fbLogStats");
+      const box = document.getElementById("fbPreviewBox");
+      if (stats) {
+        stats.textContent = `已采集脱敏日志：来源 ${p.log_source} · 共 ${p.log_lines} 行 · 命中报错 ${p.error_count} 条 · 体积约 ${p.size_kb} KB（${p.generated_at}）`;
+      }
+      if (box) box.value = p.full_text;
+      if (showToast) toast(`已读取最新脱敏日志（${p.log_lines} 行，报错 ${p.error_count} 条）`);
+      return p;
+    } catch (e) {
+      if (showToast) toast("读取日志失败: " + e.message, true);
+      return null;
+    }
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {}
+    }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (_) {}
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  async function handleCopyFeedbackLog() {
+    const p = await refreshFeedbackLog(false);
+    if (!p || !p.full_text) {
+      toast("暂无可复制的日志内容", true);
+      return;
+    }
+    const ok = await copyTextToClipboard(p.full_text);
+    if (ok) {
+      toast(`已读取并复制完整脱敏日志（${p.size_kb} KB），可直接粘贴发送`);
+      setFeedbackBanner(`已复制完整脱敏日志（${p.log_lines} 行 / ${p.size_kb} KB）到剪贴板。`, "ok");
+    } else {
+      toast("复制失败，请手动从下方预览框全选复制", true);
+    }
+  }
+
+  document.getElementById("btnFbLogin").addEventListener("click", async () => {
+    const user_id = document.getElementById("fbInputId").value.trim();
+    const email = document.getElementById("fbInputEmail").value.trim();
+    try {
+      const view = await invoke("register_feedback_account", { user_id, email });
+      renderFeedbackAccount(view);
+      setFeedbackBanner(`注册/登录成功！欢迎 ${view.account.user_id}（${view.account.email}），现在可以一键读取并反馈问题日志。`, "ok");
+      toast(`已登录反馈邮箱：${view.account.user_id}`);
+      await refreshFeedbackLog(false);
+    } catch (e) {
+      setFeedbackBanner(e.message, "err");
+      toast(e.message, true);
+    }
+  });
+
+  document.getElementById("btnFbEditAccount").addEventListener("click", () => {
+    document.getElementById("fbAuthForm").classList.remove("hidden");
+    document.getElementById("fbLoggedPanel").classList.add("hidden");
+    setFeedbackBanner("修改 ID 或邮箱后点击「注册并登录邮箱」即可保存更新。", "warn");
+  });
+
+  document.getElementById("btnFbLogout").addEventListener("click", async () => {
+    try {
+      const view = await invoke("logout_feedback_account");
+      renderFeedbackAccount(view);
+      setFeedbackBanner("已退出当前反馈邮箱登录。", "warn");
+      toast("已退出邮箱登录");
+    } catch (e) { toast(e.message, true); }
+  });
+
+  document.getElementById("btnFbRefreshLog").addEventListener("click", () => refreshFeedbackLog(true));
+  document.getElementById("btnFbCopyLog").addEventListener("click", handleCopyFeedbackLog);
+  document.getElementById("btnTermCopyLog").addEventListener("click", handleCopyFeedbackLog);
+
+  document.getElementById("btnTermQuickFeedback").addEventListener("click", async () => {
+    const card = document.getElementById("feedbackCard");
+    if (card) card.scrollIntoView({ behavior: "smooth", block: "start" });
+    await refreshFeedbackLog(false);
+    const loggedHidden = document.getElementById("fbLoggedPanel").classList.contains("hidden");
+    if (loggedHidden) {
+      document.getElementById("fbInputId")?.focus();
+      toast("请先填写用户 ID 和邮箱登录（无需密码），即可一键反馈日志");
+    } else {
+      document.getElementById("fbNote")?.focus();
+      toast("已刷新最新脱敏日志，点击「一键反馈并发送到开发者邮箱」即可发送");
+    }
+  });
+
+  document.getElementById("btnFbSend").addEventListener("click", async () => {
+    const btn = document.getElementById("btnFbSend");
+    const category = document.getElementById("fbCategory").value;
+    const note = document.getElementById("fbNote").value.trim();
+    const also_export_zip = document.getElementById("fbAlsoZip").checked;
+    const terminal_text = document.getElementById("liveTerminal")?.textContent || "";
+
+    btn.disabled = true;
+    const oldLabel = btn.textContent;
+    btn.textContent = "正在读取脱敏日志并发送...";
+    setFeedbackBanner("正在自动读取脱敏日志并发送至开发者邮箱，请稍候...", "warn");
+    try {
+      const r = await invoke("send_feedback_report", {
+        category,
+        note,
+        terminal_text,
+        also_export_zip,
+      });
+      if (r.preview) {
+        feedbackPreviewCache = r.preview;
+        document.getElementById("fbPreviewBox").value = r.preview.full_text;
+        document.getElementById("fbLogStats").textContent =
+          `已发送脱敏日志：来源 ${r.preview.log_source} · 共 ${r.preview.log_lines} 行 · 命中报错 ${r.preview.error_count} 条 · ${r.preview.size_kb} KB`;
+      }
+      const view = await invoke("get_feedback_account");
+      renderFeedbackAccount(view);
+      if (r.delivered) {
+        setFeedbackBanner(r.message, "ok");
+        toast("一键反馈发送成功！");
+        document.getElementById("fbNote").value = "";
+      } else if (r.needs_activation) {
+        setFeedbackBanner(r.message, "warn");
+        toast("已触发开发者邮箱一次性激活确认邮件，点一次即可永久收信！");
+      } else {
+        setFeedbackBanner(r.message, "warn");
+        toast(r.message);
+      }
+    } catch (e) {
+      setFeedbackBanner(e.message, "err");
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldLabel;
+    }
   });
 
   for (const [id, mode] of [["btnPrepFast", "fast"], ["btnPrepBal", "balanced"], ["btnPrepFull", "full"]]) {
     document.getElementById(id).addEventListener("click", async () => {
       try {
-        const res = await invoke("prepare_shaders", { mode });
+        const r = await invoke("prepare_shaders", { mode });
         appState.running = true;
         renderRunButtons();
-        appendTerminal(`[中国人能飞] 着色器预热 (${mode}) 已启动 (PID ${res.pid})...`);
+        appendTerminal(`[中国人能飞 2.0] 着色器预热 (${mode}) 已启动 (PID ${r.pid})...`);
         toast(`着色器预热 (${mode}) 已启动`);
       } catch (e) { toast(e.message, true); }
     });
   }
 
-  // Initial bootstrap
+  // Launcher self-update
+  document.getElementById("btnCheckUpdate").addEventListener("click", () => checkForUpdate(true));
+  document.getElementById("btnDoAutoUpdate").addEventListener("click", async () => {
+    const info = appState.updateInfo;
+    if (!info?.launcher_zip_url) return;
+    try {
+      const r = await invoke("perform_update", { launcher_zip_url: info.launcher_zip_url, kernel_zip_url: info.kernel_zip_url || "" });
+      toast(r.message);
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnOpenQuark").addEventListener("click", () => appState.updateInfo?.quark_url && invoke("open_url", { url: appState.updateInfo.quark_url }));
+  document.getElementById("btnOpenReleasePage").addEventListener("click", () => invoke("open_url", { url: appState.updateInfo?.release_url || "https://github.com/Seve11en/ChineseCanFly/releases" }));
+  document.getElementById("btnUpdateDismiss").addEventListener("click", () => document.getElementById("updateBanner").classList.add("hidden"));
+
+  // Initial Bootstrap
   try {
     const boot = await invoke("get_bootstrap");
     appState.running = !!boot.running;
-    appState.buildId = boot.build_id;
-    appState.buildLabel = boot.build_label;
-    document.getElementById("sidebarKernelText").textContent = boot.build_label;
     renderHardware(boot.hardware);
     renderState(boot.state);
-    renderRunButtons();
+    renderEngines(boot.engines);
     renderGpu(boot.gpu);
-    refreshLogs();
     refreshHealth();
+    refreshFeedbackAccount();
+    checkForUpdate(false);
+    if (boot.state && (!boot.state.has_game_exe || boot.live_save_files === 0)) {
+      runPcSaveModScan(true);
+    }
   } catch (e) {
     toast("初始化失败: " + e.message, true);
   }
 
-  // Live GPU polling every 4.5s
   setInterval(async () => {
     try {
       const d = await invoke("get_gpu_live");
