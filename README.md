@@ -9,6 +9,7 @@
 
 > **100% 纯净封装**：经自动化洁净审计确认 **0 个人存档、0 第三方 MOD 夹带、0 运行日志、0 邮箱缓存、0 历史实验版内核**，解压即用，内置完整《使用说明.txt》。
 > - **GitHub 发布页直达**：[v2.0.4 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.4) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
+> - **☁️ 国内高速下载 — 夸克网盘（`中国人能飞-v2.0.4-完整发布包_20261219.zip` · 438.15 MB）**：https://pan.quark.cn/s/8b101e4e9f30 提取码：`3ZEf` （夸克APP口令：`/~5d9a3d6kpx~:/`）
 
 | 发布包 | 体积 | 适用场景 |
 |---|---|---|
