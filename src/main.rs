@@ -1091,7 +1091,19 @@ fn handle_command(
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let root = root_lock.lock().unwrap().clone();
-            let msg = updater::perform_self_update(&root, launcher_zip_url, kernel_zip_url)?;
+            let p_upd = proxy.clone();
+            let msg = updater::perform_self_update_with_progress(
+                &root,
+                launcher_zip_url,
+                kernel_zip_url,
+                move |prog| {
+                    push_event(
+                        &p_upd,
+                        "update_progress",
+                        serde_json::to_value(prog).unwrap_or_else(|_| json!({})),
+                    );
+                },
+            )?;
             let quit_proxy = proxy.clone();
             thread::spawn(move || {
                 thread::sleep(std::time::Duration::from_millis(900));

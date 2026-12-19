@@ -82,6 +82,8 @@ window.__viceEvent = (name, payload) => {
     appendTerminal(payload.line);
   } else if (name === "runtime_progress") {
     renderRuntimeProgress(payload);
+  } else if (name === "update_progress") {
+    renderUpdateProgress(payload);
   } else if (name === "proc_exit") {
     appState.running = false;
     renderRunButtons();
@@ -1335,6 +1337,18 @@ function renderSessionSummary(sum) {
   }
 }
 
+function renderUpdateProgress(p) {
+  if (!p) return;
+  const wrap = document.getElementById("updateProgressWrap");
+  if (!wrap) return;
+  wrap.classList.remove("hidden");
+  const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  const txt = document.getElementById("updateProgressText");
+  if (txt) txt.textContent = `${pct}% · ${p.detail || "正在高速下载更新..."}`;
+  const fill = document.getElementById("updateProgressFill");
+  if (fill) fill.style.width = `${pct}%`;
+}
+
 function renderRuntimeProgress(p) {
   if (!p) return;
   const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
@@ -2229,13 +2243,23 @@ async function bootApp() {
 
   // Launcher self-update
   document.getElementById("btnCheckUpdate").addEventListener("click", () => checkForUpdate(true));
-  document.getElementById("btnDoAutoUpdate").addEventListener("click", async () => {
+  document.getElementById("btnDoAutoUpdate").addEventListener("click", async (e) => {
     const info = appState.updateInfo;
     if (!info?.launcher_zip_url) return;
+    const btn = e.currentTarget;
+    const oldTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "⏳ 优选加速中...";
+    renderUpdateProgress({ percent: 2, detail: "正在并发测速 6 个加速节点，自动优选本机最快通道..." });
     try {
       const r = await invoke("perform_update", { launcher_zip_url: info.launcher_zip_url, kernel_zip_url: info.kernel_zip_url || "" });
       toast(r.message);
-    } catch (e) { toast(e.message, true); }
+    } catch (err) {
+      document.getElementById("updateProgressWrap")?.classList.add("hidden");
+      btn.disabled = false;
+      btn.textContent = oldTxt;
+      toast(err.message, true);
+    }
   });
   document.getElementById("btnOpenQuark").addEventListener("click", () => appState.updateInfo?.quark_url && invoke("open_url", { url: appState.updateInfo.quark_url }));
   document.getElementById("btnOpenReleasePage").addEventListener("click", () => invoke("open_url", { url: appState.updateInfo?.release_url || "https://github.com/Seve11en/ChineseCanFly/releases" }));

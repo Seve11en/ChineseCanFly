@@ -67,9 +67,13 @@
       <section class="tab-panel active" id="tab-play">
         <!-- Contextual Alerts (Only shown when actionable) -->
         <div class="alert-bar alert-green hidden" id="updateBanner">
-          <div class="alert-text">
+          <div class="alert-text" style="flex:1">
             <strong id="updateBannerTitle">发现启动器新版本</strong>
             <span class="muted" id="updateBannerDesc">无损热更新，不触碰共享存档、MOD 与着色器缓存。</span>
+            <div class="rt-progress-inline hidden" id="updateProgressWrap">
+              <div class="rt-progress-meta" id="updateProgressText">正在并发测速优选最快节点...</div>
+              <div class="rt-progress-track"><div class="rt-progress-fill" id="updateProgressFill" style="width:0%"></div></div>
+            </div>
           </div>
           <div class="btn-row">
             <button class="btn-safe btn-sm" id="btnDoAutoUpdate">一键更新</button>

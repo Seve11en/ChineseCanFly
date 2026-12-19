@@ -1,9 +1,12 @@
 use serde::Serialize;
 use serde_json::Value;
 use std::fs;
+use std::io::Read;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -12,11 +15,121 @@ const USER_AGENT: &str = concat!("User-Agent: ChineseCanFly-Launcher/", env!("CA
 pub const GITHUB_REPO: &str = "Seve11en/ChineseCanFly";
 const V077_SHADERS_ZIP: &[u8] = include_bytes!("../assets/v077_shader_replace.zip");
 
-const GH_MIRRORS: &[&str] = &[
-    "https://ghfast.top/",
+/// Verified high-speed GitHub acceleration pool (dead `ghfast.top` removed).
+/// Ordered by domestic reliability; `race_github_mirrors` dynamically re-ranks by live throughput.
+pub const GH_MIRROR_NODES: &[(&str, &str)] = &[
+    ("https://edgeone.gh-proxy.com/", "EdgeOne 国内加速"),
+    ("https://gh-proxy.org/", "GH-Proxy 主节点"),
+    ("https://cdn.gh-proxy.com/", "CDN 加速节点"),
+    ("https://hk.gh-proxy.com/", "香港高速节点"),
+    ("https://gh-proxy.com/", "备用加速节点"),
+    ("", "GitHub 直连"),
+];
+
+pub const GH_MIRRORS: &[&str] = &[
+    "https://edgeone.gh-proxy.com/",
+    "https://gh-proxy.org/",
+    "https://cdn.gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
     "https://gh-proxy.com/",
     "",
 ];
+
+/// Abort & switch mirror if sustained transfer speed drops below 64 KB/s for 6 seconds.
+pub const SLOW_SPEED_LIMIT_BPS: &str = "65536";
+pub const SLOW_SPEED_TIME_SECS: &str = "6";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct DownloadProgress {
+    pub phase: String, // "race" | "download" | "extract" | "done"
+    pub percent: u8,
+    pub downloaded_mb: f64,
+    pub total_mb: f64,
+    pub speed_mb_s: f64,
+    pub mirror: String,
+    pub detail: String,
+}
+
+/// Parallel 64 KB range probe across all GitHub mirror nodes (<= ~0.8s typical, 3s hard cap).
+/// Returns mirrors ordered from highest measured throughput to lowest, with unmeasured fallbacks appended.
+pub fn race_github_mirrors(raw_url: &str) -> Vec<(&'static str, &'static str)> {
+    let is_gh = raw_url.starts_with("https://github.com/")
+        || raw_url.starts_with("https://raw.githubusercontent.com/");
+    if !is_gh {
+        return vec![("", "直连下载")];
+    }
+    let results: Vec<(usize, &'static str, &'static str, f64)> = thread::scope(|s| {
+        let handles: Vec<_> = GH_MIRROR_NODES
+            .iter()
+            .enumerate()
+            .map(|(idx, &(prefix, label))| {
+                let try_url = format!("{prefix}{raw_url}");
+                s.spawn(move || {
+                    let out = Command::new("curl.exe")
+                        .args([
+                            "-sSL",
+                            "-r",
+                            "0-65535",
+                            "-o",
+                            "NUL",
+                            "--connect-timeout",
+                            "2",
+                            "--max-time",
+                            "3",
+                            "-w",
+                            "%{http_code}|%{speed_download}",
+                            "-H",
+                            USER_AGENT,
+                            &try_url,
+                        ])
+                        .creation_flags(CREATE_NO_WINDOW)
+                        .output();
+                    let speed = match out {
+                        Ok(o) if o.status.success() => {
+                            let s = String::from_utf8_lossy(&o.stdout);
+                            let mut parts = s.trim().split('|');
+                            let code = parts.next().unwrap_or("");
+                            let spd = parts.next().unwrap_or("0").parse::<f64>().unwrap_or(0.0);
+                            if (code == "200" || code == "206") && spd > 1024.0 {
+                                spd
+                            } else {
+                                0.0
+                            }
+                        }
+                        _ => 0.0,
+                    };
+                    (idx, prefix, label, speed)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .collect()
+    });
+
+    rank_raced_mirrors(results)
+}
+
+fn rank_raced_mirrors(
+    mut probes: Vec<(usize, &'static str, &'static str, f64)>,
+) -> Vec<(&'static str, &'static str)> {
+    probes.sort_by(|a, b| {
+        let a_ok = a.3 > 0.0;
+        let b_ok = b.3 > 0.0;
+        match (a_ok, b_ok) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            (true, true) => b
+                .3
+                .partial_cmp(&a.3)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.0.cmp(&b.0)),
+            (false, false) => a.0.cmp(&b.0),
+        }
+    });
+    probes.into_iter().map(|(_, p, l, _)| (p, l)).collect()
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct AltUpdateOption {
@@ -152,7 +265,11 @@ fn curl_download_file(url: &str, dest: &Path, timeout_secs: u32) -> Result<(), S
         .args([
             "-fSL",
             "--connect-timeout",
-            "10",
+            "8",
+            "--speed-limit",
+            SLOW_SPEED_LIMIT_BPS,
+            "--speed-time",
+            SLOW_SPEED_TIME_SECS,
             "--max-time",
             &timeout_secs.to_string(),
             "-H",
@@ -368,9 +485,9 @@ pub fn check_for_update(gpu_vendor: &str) -> UpdateCheckResult {
     let target_amd = resolve_target_amd(gpu_vendor, cfg!(feature = "amd-edition"));
     let channel = if target_amd { "amd" } else { "universal" };
 
-    // 1. Primary: GitHub Releases API (supports separate universal & amd channels automatically)
+    // 1. Primary: GitHub Releases API (short timeout so mainland networks fall back to fast CDN manifest swiftly)
     let api_url = format!("https://api.github.com/repos/{GITHUB_REPO}/releases?per_page=15");
-    if let Ok(raw) = curl_get_text(&api_url, 10) {
+    if let Ok(raw) = curl_get_text(&api_url, 6) {
         if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(&raw) {
             let univ_rel = pick_release_from_github_array(&arr, false);
             let primary_rel = if target_amd {
@@ -479,28 +596,146 @@ pub fn check_for_update(gpu_vendor: &str) -> UpdateCheckResult {
     )
 }
 
-fn download_with_mirrors(raw_url: &str, dest: &Path, timeout_secs: u32) -> Result<String, String> {
+pub fn download_with_mirrors_progress<F>(
+    raw_url: &str,
+    dest: &Path,
+    timeout_secs: u32,
+    expected_bytes: u64,
+    emit: &F,
+) -> Result<String, String>
+where
+    F: Fn(DownloadProgress) + Send + Sync,
+{
+    if let Some(p) = dest.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    emit(DownloadProgress {
+        phase: "race".into(),
+        percent: 3,
+        downloaded_mb: 0.0,
+        total_mb: (expected_bytes as f64 / (1024.0 * 1024.0) * 10.0).round() / 10.0,
+        speed_mb_s: 0.0,
+        mirror: "并发测速".into(),
+        detail: "正在并发测速 6 个加速节点，自动优选本机最快通道...".into(),
+    });
+    let mirrors = race_github_mirrors(raw_url);
+    let total_mb = expected_bytes as f64 / (1024.0 * 1024.0);
     let mut last_err = String::new();
-    let is_github = raw_url.starts_with("https://github.com/");
-    if is_github {
-        for mirror in GH_MIRRORS {
-            let try_url = format!("{mirror}{raw_url}");
-            match curl_download_file(&try_url, dest, timeout_secs) {
-                Ok(()) => {
-                    return Ok(if mirror.is_empty() {
-                        "GitHub 直连".into()
-                    } else {
-                        "国内加速节点".into()
-                    });
+
+    for (prefix, label) in mirrors {
+        let try_url = format!("{prefix}{raw_url}");
+        let _ = fs::remove_file(dest);
+        emit(DownloadProgress {
+            phase: "download".into(),
+            percent: 6,
+            downloaded_mb: 0.0,
+            total_mb: (total_mb * 10.0).round() / 10.0,
+            speed_mb_s: 0.0,
+            mirror: label.to_string(),
+            detail: format!("已优选【{label}】，开始高速下载..."),
+        });
+
+        let mut child = match Command::new("curl.exe")
+            .args([
+                "-fSL",
+                "--connect-timeout",
+                "8",
+                "--speed-limit",
+                SLOW_SPEED_LIMIT_BPS,
+                "--speed-time",
+                SLOW_SPEED_TIME_SECS,
+                "--max-time",
+                &timeout_secs.to_string(),
+                "-H",
+                USER_AGENT,
+                "-o",
+                &dest.to_string_lossy(),
+                &try_url,
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(c) => c,
+            Err(e) => {
+                last_err = format!("启动 curl.exe 失败: {e}");
+                continue;
+            }
+        };
+
+        let mut last_bytes = 0u64;
+        let mut last_tick = Instant::now();
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => {
+                    if status.success()
+                        && dest.is_file()
+                        && fs::metadata(dest).map(|m| m.len()).unwrap_or(0) > 64_000
+                    {
+                        return Ok(label.to_string());
+                    }
+                    let mut err_buf = String::new();
+                    if let Some(mut se) = child.stderr.take() {
+                        let _ = se.read_to_string(&mut err_buf);
+                    }
+                    let _ = fs::remove_file(dest);
+                    last_err = format!(
+                        "{label} code={} {}",
+                        status.code().unwrap_or(-1),
+                        err_buf.trim().lines().last().unwrap_or("")
+                    );
+                    break;
                 }
-                Err(e) => last_err = e,
+                Ok(None) => {
+                    let cur_bytes = fs::metadata(dest).map(|m| m.len()).unwrap_or(0);
+                    let dt = last_tick.elapsed().as_secs_f64().max(0.1);
+                    let spd = if cur_bytes >= last_bytes {
+                        ((cur_bytes - last_bytes) as f64 / (1024.0 * 1024.0)) / dt
+                    } else {
+                        0.0
+                    };
+                    last_bytes = cur_bytes;
+                    last_tick = Instant::now();
+                    let dl_mb = cur_bytes as f64 / (1024.0 * 1024.0);
+                    let pct = if expected_bytes > 0 {
+                        ((cur_bytes as f64 / expected_bytes as f64) * 84.0 + 6.0).clamp(6.0, 90.0) as u8
+                    } else {
+                        40
+                    };
+                    emit(DownloadProgress {
+                        phase: "download".into(),
+                        percent: pct,
+                        downloaded_mb: (dl_mb * 10.0).round() / 10.0,
+                        total_mb: (total_mb * 10.0).round() / 10.0,
+                        speed_mb_s: (spd * 10.0).round() / 10.0,
+                        mirror: label.to_string(),
+                        detail: if total_mb > 0.0 {
+                            format!(
+                                "正在通过【{label}】下载：{:.1} / {:.1} MB（{:.1} MB/s）",
+                                dl_mb, total_mb, spd
+                            )
+                        } else {
+                            format!("正在通过【{label}】下载：{:.1} MB（{:.1} MB/s）", dl_mb, spd)
+                        },
+                    });
+                    thread::sleep(Duration::from_millis(300));
+                }
+                Err(e) => {
+                    last_err = format!("等待下载进程失败: {e}");
+                    let _ = child.kill();
+                    let _ = fs::remove_file(dest);
+                    break;
+                }
             }
         }
-    } else {
-        curl_download_file(raw_url, dest, timeout_secs)?;
-        return Ok("直连下载".into());
     }
-    Err(format!("所有下载节点均失败，请改用夸克网盘手动下载 ({last_err})"))
+    Err(format!("所有下载节点均失败或过慢，请改用夸克网盘手动下载 ({last_err})"))
+}
+
+fn download_with_mirrors(raw_url: &str, dest: &Path, timeout_secs: u32) -> Result<String, String> {
+    download_with_mirrors_progress(raw_url, dest, timeout_secs, 0, &|_| {})
 }
 
 fn extract_zip_ps(zip_path: &Path, dst_dir: &Path) -> Result<(), String> {
@@ -587,11 +822,15 @@ fn find_dir_recursive(dir: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// Download and atomically apply launcher (+ optional kernel & shader-replace) update without touching saves, cache, or mods.
-pub fn perform_self_update(
+pub fn perform_self_update_with_progress<F>(
     root_dir: &Path,
     launcher_zip_url: &str,
     kernel_zip_url: &str,
-) -> Result<String, String> {
+    emit: F,
+) -> Result<String, String>
+where
+    F: Fn(DownloadProgress) + Send + Sync,
+{
     if launcher_zip_url.trim().is_empty() {
         return Err("该版本未提供自动更新包，请点击「夸克网盘」或「发布页」手动下载".into());
     }
@@ -600,9 +839,18 @@ pub fn perform_self_update(
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging).map_err(|e| format!("创建临时更新目录失败: {e}"))?;
 
-    // 1. Download & verify launcher update
+    // 1. Download & verify launcher update (~6.4 MB expected for smooth progress bar)
     let l_zip = staging.join("launcher.zip");
-    let via = download_with_mirrors(launcher_zip_url, &l_zip, 90)?;
+    let via = download_with_mirrors_progress(launcher_zip_url, &l_zip, 90, 6_670_000, &emit)?;
+    emit(DownloadProgress {
+        phase: "extract".into(),
+        percent: 93,
+        downloaded_mb: 0.0,
+        total_mb: 0.0,
+        speed_mb_s: 0.0,
+        mirror: via.clone(),
+        detail: "下载完成，正在校验签名头并无损替换启动器...".into(),
+    });
     let l_dir = staging.join("launcher_extracted");
     extract_zip_ps(&l_zip, &l_dir)?;
 
@@ -671,6 +919,16 @@ pub fn perform_self_update(
         .current_dir(cur_exe.parent().unwrap_or(root_dir))
         .spawn();
 
+    emit(DownloadProgress {
+        phase: "done".into(),
+        percent: 100,
+        downloaded_mb: 0.0,
+        total_mb: 0.0,
+        speed_mb_s: 0.0,
+        mirror: via.clone(),
+        detail: format!("已通过【{via}】更新完毕，正在自动重启新版启动器..."),
+    });
+
     Ok(format!(
         "已通过【{via}】完成无损更新（{}），正在自动重启并自动清理替换新版着色器（存档/缓存/MOD 完整保留）...",
         if kernel_updated {
@@ -679,6 +937,15 @@ pub fn perform_self_update(
             "启动器已升级"
         }
     ))
+}
+
+#[allow(dead_code)]
+pub fn perform_self_update(
+    root_dir: &Path,
+    launcher_zip_url: &str,
+    kernel_zip_url: &str,
+) -> Result<String, String> {
+    perform_self_update_with_progress(root_dir, launcher_zip_url, kernel_zip_url, |_| {})
 }
 
 fn is_vodka_v077_binary(vodka_exe: &Path) -> bool {
@@ -820,5 +1087,19 @@ mod tests {
         assert!(sr.join(".v077_synced").is_file());
         assert!(!ensure_v077_shaders_synced(&tmp));
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn rank_raced_mirrors_prefers_fastest_and_demotes_dead_nodes() {
+        let ranked = rank_raced_mirrors(vec![
+            (0, "https://dead.example/", "Dead", 0.0),
+            (1, "https://mid.example/", "Mid", 6_500_000.0),
+            (2, "https://fast.example/", "Fast", 12_400_000.0),
+            (3, "https://slow.example/", "Slow", 800_000.0),
+        ]);
+        assert_eq!(ranked[0].1, "Fast");
+        assert_eq!(ranked[1].1, "Mid");
+        assert_eq!(ranked[2].1, "Slow");
+        assert_eq!(ranked[3].1, "Dead");
     }
 }

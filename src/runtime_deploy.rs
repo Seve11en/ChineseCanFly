@@ -19,7 +19,7 @@ const USER_AGENT: &str = concat!(
     "User-Agent: ChineseCanFly-Launcher/",
     env!("CARGO_PKG_VERSION")
 );
-const GH_MIRRORS: &[&str] = &["https://ghfast.top/", "https://gh-proxy.com/", ""];
+const GH_MIRRORS: &[&str] = crate::updater::GH_MIRRORS;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeProgress {
@@ -696,19 +696,19 @@ where
         0.0
     };
     let mut last_err = String::new();
-    let mirrors: &[&str] = if asset.url.starts_with("https://github.com/") {
-        GH_MIRRORS
-    } else {
-        &[""]
-    };
+    emit(RuntimeProgress {
+        target: target.to_string(),
+        phase: "download".into(),
+        percent: 1,
+        downloaded_mb: 0.0,
+        total_mb: (total_mb * 10.0).round() / 10.0,
+        speed_mb_s: 0.0,
+        detail: "正在并发测速 6 个加速节点，自动优选本机最快通道...".into(),
+    });
+    let mirrors = crate::updater::race_github_mirrors(&asset.url);
 
-    for mirror in mirrors {
+    for (mirror, mirror_label) in mirrors {
         let try_url = format!("{mirror}{}", asset.url);
-        let mirror_label = if mirror.is_empty() {
-            "GitHub 直连"
-        } else {
-            "国内加速镜像"
-        };
         let _ = fs::remove_file(dest);
 
         emit(RuntimeProgress {
@@ -718,14 +718,18 @@ where
             downloaded_mb: 0.0,
             total_mb: (total_mb * 10.0).round() / 10.0,
             speed_mb_s: 0.0,
-            detail: format!("正在通过【{mirror_label}】下载 {} ...", asset.name),
+            detail: format!("已优选【{mirror_label}】，正在高速下载 {} ...", asset.name),
         });
 
         let mut child = match Command::new("curl.exe")
             .args([
                 "-fSL",
                 "--connect-timeout",
-                "12",
+                "8",
+                "--speed-limit",
+                crate::updater::SLOW_SPEED_LIMIT_BPS,
+                "--speed-time",
+                crate::updater::SLOW_SPEED_TIME_SECS,
                 "--max-time",
                 "900",
                 "-H",

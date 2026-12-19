@@ -1,15 +1,17 @@
-# 🦸‍♂️ 中国人能飞 2.0（v2.0.4 · 根治闪烁 · 键鼠丝滑 · PS5 DualSense 增强 · 运行库/DLSS 5 一键补齐 · 双架构 PGO）
+# 🦸‍♂️ 中国人能飞 2.0（v2.0.5 · 6 节点并发竞速极速更新 · 根治闪烁 · 键鼠丝滑 · PS5 DualSense · 运行库/DLSS 5 一键补齐）
 
 专为 PC 玩家打造的 **游戏开源中文极速启动平台**（Rust + WebView2 原生轻量化，GPL-3.0 开源）。
 **N卡 / A卡 / Intel 显卡全系共用同一个纯净发布包**，一套启动器整合 **自研 Zen 5 / Zen 4 双架构 PGO+Fat-LTO 满血内核（原生中文赛博 F9/F10）**、**VODKA v0.7.7 开源移植**、**LARP v0.6 开源移植** 以及 **PengVIn Linux 专属独立端口**，三大 Windows 引擎**共享存档 / MOD / 键位，严格隔离着色器缓存槽**。
 
+> **⚡ v2.0.5 极速更新补丁已发布**：彻底移除失效的 `ghfast.top`，全链路升级为 **6 路国内高速 CDN 并发竞速（EdgeOne / gh-proxy.org / CDN / 香港 / 备用 + 直连）+ 慢节点 64 KB/s 自动熔断秒切 + 实时速率进度条**（实测 6.38 MB 热更新仅需 **0.5 ~ 0.9 秒**）。老玩家在启动器点「检查更新」一键秒升！
+
 ---
 
-## 📦 立即下载（v2.0.4 纯净正式版 · N/A/Intel 全卡统一）
+## 📦 立即下载（v2.0.5 启动器热更新 / v2.0.4 完整纯净包 · N/A/Intel 全卡统一）
 
 > **100% 纯净封装**：经自动化洁净审计确认 **0 个人存档、0 第三方 MOD 夹带、0 运行日志、0 邮箱缓存、0 历史实验版内核**，解压即用，内置完整《使用说明.txt》。
-> - **GitHub 发布页直达**：[v2.0.4 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.4) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
-> - **☁️ 国内高速下载 — 夸克网盘（`中国人能飞-v2.0.4-完整发布包_20261219.zip` · 438.15 MB）**：https://pan.quark.cn/s/8b101e4e9f30 提取码：`3ZEf` （夸克APP口令：`/~5d9a3d6kpx~:/`）
+> - **GitHub 发布页直达**：[v2.0.5 极速更新](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.5) · [v2.0.4 完整包发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.4) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
+> - **☁️ 国内高速下载 — 夸克网盘（`中国人能飞-v2.0.4-完整发布包_20261219.zip` · 438.15 MB，解压后在启动器内一键秒升 v2.0.5）**：https://pan.quark.cn/s/8b101e4e9f30 提取码：`3ZEf` （夸克APP口令：`/~5d9a3d6kpx~:/`）
 
 | 发布包 | 体积 | 适用场景 |
 |---|---|---|

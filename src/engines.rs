@@ -81,7 +81,14 @@ pub const CCF_STAGE1_FALLBACK_TAG: &str = "ccf2-cpu-x3d-baseline-20261218";
 pub const CCF_STAGE1_FALLBACK_SHA256: &str =
     "2CFD2FC420476FBD32317C78F028069879C22C21CEB4D64A12626952D55EB89F";
 
-const GH_MIRRORS: &[&str] = &["https://ghfast.top/", "https://gh-proxy.com/", ""];
+const GH_MIRRORS: &[&str] = &[
+    "https://edgeone.gh-proxy.com/",
+    "https://gh-proxy.org/",
+    "https://cdn.gh-proxy.com/",
+    "https://hk.gh-proxy.com/",
+    "https://gh-proxy.com/",
+    "",
+];
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionMeta {
@@ -1624,7 +1631,11 @@ fn curl_download(url: &str, dest: &Path, timeout_secs: u32) -> Result<(), String
         .args([
             "-fSL",
             "--connect-timeout",
-            "10",
+            "8",
+            "--speed-limit",
+            crate::updater::SLOW_SPEED_LIMIT_BPS,
+            "--speed-time",
+            crate::updater::SLOW_SPEED_TIME_SECS,
             "--max-time",
             &timeout_secs.to_string(),
             "-H",
@@ -1650,16 +1661,10 @@ fn curl_download(url: &str, dest: &Path, timeout_secs: u32) -> Result<(), String
 fn download_with_mirrors(raw_url: &str, dest: &Path) -> Result<String, String> {
     let mut last_err = String::new();
     if raw_url.starts_with("https://github.com/") {
-        for mirror in GH_MIRRORS {
+        for (mirror, label) in crate::updater::race_github_mirrors(raw_url) {
             let try_url = format!("{mirror}{raw_url}");
             match curl_download(&try_url, dest, 240) {
-                Ok(()) => {
-                    return Ok(if mirror.is_empty() {
-                        "GitHub 直连".into()
-                    } else {
-                        "国内加速镜像".into()
-                    });
-                }
+                Ok(()) => return Ok(label.to_string()),
                 Err(e) => last_err = e,
             }
         }

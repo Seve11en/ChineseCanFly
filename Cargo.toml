@@ -1,6 +1,6 @@
 [package]
 name = "vice-turbo-launcher"
-version = "2.0.4"
+version = "2.0.5"
 edition = "2024"
 description = "Vice Turbo Launcher — Standalone Rust + WebView2 high-performance launcher for VODKA / LARP"
 license = "GPL-3.0-or-later"
