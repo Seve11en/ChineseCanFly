@@ -969,8 +969,7 @@ fn should_skip_dir_name(name_lower: &str) -> bool {
     )
 }
 
-/// Check if a directory is a real VODKA/LARP shader cache (`pipelines`/`shaders`/`dstorage`/`images`).
-pub fn is_valid_shader_cache_dir(dir: &Path) -> bool {
+fn is_single_slot_shader_cache_dir(dir: &Path) -> bool {
     if !dir.is_dir() {
         return false;
     }
@@ -988,6 +987,20 @@ pub fn is_valid_shader_cache_dir(dir: &Path) -> bool {
             if rd.next().is_some() {
                 return true;
             }
+        }
+    }
+    false
+}
+
+/// Check if a directory is a real VODKA/LARP shader cache (`pipelines`/`shaders`/`dstorage`/`images`),
+/// or a v2.0 multi-engine cache root containing populated `ccf-zen`/`vodka`/`larp` slots.
+pub fn is_valid_shader_cache_dir(dir: &Path) -> bool {
+    if is_single_slot_shader_cache_dir(dir) {
+        return true;
+    }
+    for slot in ["ccf-zen", "vodka", "larp"] {
+        if is_single_slot_shader_cache_dir(&dir.join(slot)) {
+            return true;
         }
     }
     false

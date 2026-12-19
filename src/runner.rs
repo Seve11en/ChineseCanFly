@@ -766,6 +766,12 @@ fn apply_common_env(
     } else {
         cmd.env_remove("LARP_VSYNC");
     }
+    let display_mode = if st.display_mode.eq_ignore_ascii_case("windowed") {
+        "windowed"
+    } else {
+        "borderless"
+    };
+    set_tracked_env(cmd, &mut tracked, "LARP_DISPLAY_MODE", display_mode);
     if !st.async_compute {
         set_tracked_env(cmd, &mut tracked, "LARP_ASYNC_COMPUTE", "0");
     } else {
@@ -773,10 +779,41 @@ fn apply_common_env(
     }
     if !st.ds_triggers {
         set_tracked_env(cmd, &mut tracked, "LARP_DS_TRIGGERS", "0");
+    } else {
+        cmd.env_remove("LARP_DS_TRIGGERS");
     }
-    if !st.ds_haptics {
+    // Note: in CCF 2.0 kernel, the 4-channel DualSense WASAPI audio thread (channels 1/2 = built-in
+    // speaker + police radio, channels 3/4 = voice-coil haptics) initializes under `haptics.rs`.
+    // When the user disables haptics but keeps the controller speaker enabled, keep the 4-ch pipeline
+    // alive and attenuate actuator gain to -24 dB so police radio & pad speaker stay active.
+    if !st.ds_haptics && !st.ds_speaker {
         set_tracked_env(cmd, &mut tracked, "LARP_DS_HAPTICS", "0");
+        cmd.env_remove("LARP_HAPTICS_GAIN_DB");
+    } else if !st.ds_haptics && st.ds_speaker {
+        set_tracked_env(cmd, &mut tracked, "LARP_DS_HAPTICS", "1");
+        set_tracked_env(cmd, &mut tracked, "LARP_HAPTICS_GAIN_DB", "-24");
+    } else {
+        cmd.env_remove("LARP_DS_HAPTICS");
+        cmd.env_remove("LARP_HAPTICS_GAIN_DB");
     }
+    set_tracked_env(
+        cmd,
+        &mut tracked,
+        "LARP_DS_SPEAKER",
+        if st.ds_speaker { "1" } else { "0" },
+    );
+    set_tracked_env(
+        cmd,
+        &mut tracked,
+        "LARP_DS_POLICE_RADIO",
+        if st.ds_speaker && st.ds_police_radio { "1" } else { "0" },
+    );
+    set_tracked_env(
+        cmd,
+        &mut tracked,
+        "LARP_DS_SPEAKER_GAIN_DB",
+        st.ds_speaker_gain_db.clamp(-12, 15).to_string(),
+    );
     if !st.ds_trigger_strength.is_empty() {
         set_tracked_env(cmd, &mut tracked, "LARP_DS_TRIGGER_STRENGTH", &st.ds_trigger_strength);
     }
@@ -868,6 +905,68 @@ mod tests {
         );
 
         let _ = fs::remove_dir(exe_dir.join("mods"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn dualsense_speaker_and_police_radio_env_wiring_decouples_from_haptics() {
+        let tmp = std::env::temp_dir().join(format!("ccf_ds_env_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let hw = crate::hardware::detect_hardware();
+        let mut st = crate::config::load_state(&tmp, &hw);
+        let resolved = ResolvedEngineBinary {
+            engine_id: engines::ENGINE_CCF_ZEN.into(),
+            version_tag: engines::CCF_V204_ZNVER5_PGO_TAG.into(),
+            exe_path: tmp.join("ccf-kernel-2.0.exe"),
+            shader_replace_dir: None,
+            cache_slot_dir: tmp.join("cache").join("ccf-zen"),
+            sha256: String::new(),
+            expected_sha256: String::new(),
+            sha_verified: true,
+        };
+        let adaptive = engines::build_adaptive_engine_profile(
+            &hw,
+            &resolved.engine_id,
+            &resolved.version_tag,
+            None,
+        );
+
+        // Case 1: Both haptics & speaker + police radio ON (default +6 dB)
+        st.ds_haptics = true;
+        st.ds_speaker = true;
+        st.ds_police_radio = true;
+        st.ds_speaker_gain_db = 6;
+        let mut cmd1 = Command::new("cmd.exe");
+        let env1 = apply_common_env(&mut cmd1, &st, &hw, &resolved, &adaptive);
+        assert_eq!(env1.get("LARP_DS_SPEAKER").map(String::as_str), Some("1"));
+        assert_eq!(env1.get("LARP_DS_POLICE_RADIO").map(String::as_str), Some("1"));
+        assert_eq!(env1.get("LARP_DS_SPEAKER_GAIN_DB").map(String::as_str), Some("6"));
+        assert_eq!(env1.get("LARP_DISPLAY_MODE").map(String::as_str), Some("borderless"));
+        assert!(!env1.contains_key("LARP_DS_HAPTICS"));
+
+        // Case 2: Haptics OFF, Speaker ON -> keep 4-ch pipeline active, mute actuators (-24 dB)
+        st.ds_haptics = false;
+        st.ds_speaker = true;
+        st.ds_police_radio = true;
+        st.ds_speaker_gain_db = 9;
+        let mut cmd2 = Command::new("cmd.exe");
+        let env2 = apply_common_env(&mut cmd2, &st, &hw, &resolved, &adaptive);
+        assert_eq!(env2.get("LARP_DS_HAPTICS").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("LARP_HAPTICS_GAIN_DB").map(String::as_str), Some("-24"));
+        assert_eq!(env2.get("LARP_DS_SPEAKER").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("LARP_DS_POLICE_RADIO").map(String::as_str), Some("1"));
+        assert_eq!(env2.get("LARP_DS_SPEAKER_GAIN_DB").map(String::as_str), Some("9"));
+
+        // Case 3: Both OFF -> full off
+        st.ds_haptics = false;
+        st.ds_speaker = false;
+        let mut cmd3 = Command::new("cmd.exe");
+        let env3 = apply_common_env(&mut cmd3, &st, &hw, &resolved, &adaptive);
+        assert_eq!(env3.get("LARP_DS_HAPTICS").map(String::as_str), Some("0"));
+        assert_eq!(env3.get("LARP_DS_SPEAKER").map(String::as_str), Some("0"));
+        assert_eq!(env3.get("LARP_DS_POLICE_RADIO").map(String::as_str), Some("0"));
+
         let _ = fs::remove_dir_all(&tmp);
     }
 }

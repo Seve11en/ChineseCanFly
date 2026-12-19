@@ -56,6 +56,14 @@ fn default_true() -> bool {
     true
 }
 
+fn default_ds_speaker_gain_db() -> i32 {
+    6
+}
+
+fn default_display_mode() -> String {
+    "borderless".to_string()
+}
+
 fn default_overlay_theme() -> String {
     "cyber".to_string()
 }
@@ -81,6 +89,8 @@ pub struct LauncherState {
     pub has_game_exe: bool,
     pub console: String,
     pub resolution: String,
+    #[serde(default = "default_display_mode")]
+    pub display_mode: String,
     pub card_budget: u64,
     pub subrender_workers: u32,
     pub skip_intro: bool,
@@ -94,6 +104,12 @@ pub struct LauncherState {
     pub ds_triggers: bool,
     pub ds_haptics: bool,
     pub ds_trigger_strength: String,
+    #[serde(default = "default_true")]
+    pub ds_speaker: bool,
+    #[serde(default = "default_true")]
+    pub ds_police_radio: bool,
+    #[serde(default = "default_ds_speaker_gain_db")]
+    pub ds_speaker_gain_db: i32,
     #[serde(default)]
     pub extra_game_args: String,
     #[serde(default)]
@@ -186,7 +202,7 @@ pub fn read_settings_ini(path: &Path) -> BTreeMap<String, String> {
 }
 
 fn section_for_key(k: &str) -> &'static str {
-    if matches!(k, "keep_graphics_pipelines" | "pipeline_cache_dir") {
+    if matches!(k, "keep_graphics_pipelines" | "pipeline_cache_dir" | "display_mode") {
         return "[layer]";
     }
     if matches!(
@@ -537,6 +553,14 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         .and_then(|v| v.as_str())
         .unwrap_or(&hw.rec_resolution)
         .to_string();
+    let display_mode = launch
+        .and_then(|l| l.get("displayMode"))
+        .and_then(|v| v.as_str())
+        .map(|s| match s.trim().to_ascii_lowercase().as_str() {
+            "windowed" => "windowed".to_string(),
+            _ => "borderless".to_string(),
+        })
+        .unwrap_or_else(default_display_mode);
     let card_budget = launch
         .and_then(|l| l.get("cardBudget"))
         .and_then(|v| v.as_u64())
@@ -566,6 +590,13 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         .and_then(|v| v.as_str())
         .unwrap_or("strong")
         .to_string();
+    let ds_speaker = launch.and_then(|l| l.get("dsSpeaker")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let ds_police_radio = launch.and_then(|l| l.get("dsPoliceRadio")).and_then(|v| v.as_bool()).unwrap_or(true);
+    let ds_speaker_gain_db = launch
+        .and_then(|l| l.get("dsSpeakerGainDb"))
+        .and_then(|v| v.as_i64())
+        .map(|v| (v as i32).clamp(-12, 15))
+        .unwrap_or(6);
     let extra_game_args = launch
         .and_then(|l| l.get("extraGameArgs"))
         .and_then(|v| v.as_str())
@@ -608,6 +639,7 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         has_game_exe,
         console,
         resolution,
+        display_mode,
         card_budget,
         subrender_workers,
         skip_intro,
@@ -620,6 +652,9 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         ds_triggers,
         ds_haptics,
         ds_trigger_strength,
+        ds_speaker,
+        ds_police_radio,
+        ds_speaker_gain_db,
         extra_game_args,
         mfg_unlocker,
         has_mfg_unlocker_dll,
@@ -668,6 +703,13 @@ pub fn save_launcher_config(root: &Path, st: &LauncherState) -> Result<(), Strin
 
     raw["launch"]["console"] = Value::String(st.console.clone());
     raw["launch"]["resolution"] = Value::String(st.resolution.clone());
+    raw["launch"]["displayMode"] = Value::String(
+        if st.display_mode.eq_ignore_ascii_case("windowed") {
+            "windowed".to_string()
+        } else {
+            "borderless".to_string()
+        },
+    );
     raw["launch"]["cardBudget"] = Value::Number(st.card_budget.into());
     raw["launch"]["subrenderWorkers"] = Value::Number((st.subrender_workers as u64).into());
     raw["launch"]["skipIntro"] = Value::Bool(st.skip_intro);
@@ -680,6 +722,9 @@ pub fn save_launcher_config(root: &Path, st: &LauncherState) -> Result<(), Strin
     raw["launch"]["dsTriggers"] = Value::Bool(st.ds_triggers);
     raw["launch"]["dsHaptics"] = Value::Bool(st.ds_haptics);
     raw["launch"]["dsTriggerStrength"] = Value::String(st.ds_trigger_strength.clone());
+    raw["launch"]["dsSpeaker"] = Value::Bool(st.ds_speaker);
+    raw["launch"]["dsPoliceRadio"] = Value::Bool(st.ds_police_radio);
+    raw["launch"]["dsSpeakerGainDb"] = Value::Number((st.ds_speaker_gain_db.clamp(-12, 15) as i64).into());
     raw["launch"]["extraGameArgs"] = Value::String(st.extra_game_args.clone());
     raw["launch"]["mfgUnlocker"] = Value::Bool(st.mfg_unlocker);
     raw["launch"]["overlayTheme"] = Value::String(st.overlay_theme.clone());
@@ -1134,14 +1179,22 @@ mod tests {
         let hw = crate::hardware::detect_hardware();
         let mut st = load_state(&tmp, &hw);
         st.resolution = "3840x2160".into();
+        st.display_mode = "windowed".into();
         st.rt = "off".into();
         st.skip_intro = false;
+        st.ds_speaker = true;
+        st.ds_police_radio = false;
+        st.ds_speaker_gain_db = 9;
         save_launcher_config(&tmp, &st).unwrap();
 
         let reloaded = load_state(&tmp, &hw);
         assert_eq!(reloaded.resolution, "3840x2160");
+        assert_eq!(reloaded.display_mode, "windowed");
         assert_eq!(reloaded.rt, "off");
         assert!(!reloaded.skip_intro);
+        assert!(reloaded.ds_speaker);
+        assert!(!reloaded.ds_police_radio);
+        assert_eq!(reloaded.ds_speaker_gain_db, 9);
         assert_eq!(reloaded.settings_ini.get("frame_rate").map(String::as_str), Some("90"));
 
         let _ = fs::remove_dir_all(&tmp);

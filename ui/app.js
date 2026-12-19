@@ -742,6 +742,7 @@ function renderState(st) {
 
   // Settings form bindings (Basic Graphics + DLSS5 + HDR10)
   setVal("cfgResolution", st.resolution || "2560x1440");
+  setVal("cfgDisplayMode", st.display_mode === "windowed" ? "windowed" : "borderless");
   setVal("cfgRt", st.rt || "hardware");
   setVal("cfgConsole", st.console || "series-s");
   setVal("iniUpscaler", ini.upscaler || "dlss");
@@ -767,6 +768,14 @@ function renderState(st) {
   document.getElementById("cfgSimpleOverlay").checked = !!st.simple_overlay;
   document.getElementById("cfgDsTriggers").checked = !!st.ds_triggers;
   document.getElementById("cfgDsHaptics").checked = !!st.ds_haptics;
+  const elDsSpk = document.getElementById("cfgDsSpeaker");
+  if (elDsSpk) elDsSpk.checked = st.ds_speaker !== false;
+  const elDsRadio = document.getElementById("cfgDsPoliceRadio");
+  if (elDsRadio) {
+    elDsRadio.checked = st.ds_police_radio !== false;
+    elDsRadio.disabled = st.ds_speaker === false;
+  }
+  setVal("cfgDsSpeakerGain", String(typeof st.ds_speaker_gain_db === "number" ? st.ds_speaker_gain_db : 6));
 
   // DLSS 5 & HDR10
   setVal("iniNrOn", ini.neural_rendering || "off");
@@ -1641,6 +1650,7 @@ async function saveAllSettings(customToast = null) {
   }
   const st = JSON.parse(JSON.stringify(appState.state));
   st.resolution = document.getElementById("cfgResolution").value;
+  st.display_mode = document.getElementById("cfgDisplayMode")?.value === "windowed" ? "windowed" : "borderless";
   st.rt = document.getElementById("cfgRt").value;
   st.console = document.getElementById("cfgConsole").value;
   st.ds_trigger_strength = document.getElementById("cfgDsStrength").value;
@@ -1652,6 +1662,9 @@ async function saveAllSettings(customToast = null) {
   st.simple_overlay = document.getElementById("cfgSimpleOverlay").checked;
   st.ds_triggers = document.getElementById("cfgDsTriggers").checked;
   st.ds_haptics = document.getElementById("cfgDsHaptics").checked;
+  st.ds_speaker = document.getElementById("cfgDsSpeaker")?.checked ?? true;
+  st.ds_police_radio = document.getElementById("cfgDsPoliceRadio")?.checked ?? true;
+  st.ds_speaker_gain_db = Number(document.getElementById("cfgDsSpeakerGain")?.value ?? "6");
   st.env_flags = {};
 
   const treeVal = document.getElementById("iniTree").value;
@@ -1661,6 +1674,7 @@ async function saveAllSettings(customToast = null) {
   const fpsNum = Number(fpsRate) || 60;
 
   const ini_patch = {
+    display_mode: st.display_mode === "windowed" ? "__DELETE__" : "borderless",
     upscaler: document.getElementById("iniUpscaler").value,
     upscaler_mode: document.getElementById("iniUpscalerMode").value,
     frame_rate: fpsRate,
@@ -2325,6 +2339,30 @@ async function bootApp() {
     }
   });
 
+async function refreshDualSenseAudioStatus(silent = true) {
+  const badge = document.getElementById("dsAudioStatusBadge");
+  const hint = document.getElementById("dsAudioHint");
+  try {
+    const s = await invoke("get_dualsense_audio_status");
+    if (badge) {
+      badge.textContent = s.ready
+        ? (s.headphones_plugged ? "USB 4声道就绪 · 已插耳机" : `USB 4声道就绪 · ${s.endpoint_rate}Hz`)
+        : (s.hid_connected && !s.usb_wired ? "仅蓝牙连接（需 USB 线）" : "未检测到 USB 4声道手柄");
+      badge.className = "tag " + (s.ready ? "tag-ok" : (s.hid_connected ? "tag-warn" : "badge-neutral"));
+    }
+    if (hint) {
+      const engineNote = appState.state?.active_engine === "ccf-zen"
+        ? ""
+        : " ⚠️ 当前所选启动项不是自研 CCF 2.0，请切回「自研 CCF 2.0」以启用游戏内警用频道手柄播报。";
+      hint.textContent = `${s.summary}。${s.hint}${engineNote}`;
+    }
+    if (!silent) toast(s.summary, !s.ready);
+  } catch (e) {
+    if (badge) { badge.textContent = "检测失败"; badge.className = "tag tag-warn"; }
+    if (!silent) toast(e.message, true);
+  }
+}
+
   // Runtime & DLSS 5 One-Click Deploy Listeners
   document.getElementById("btnRepairAllRuntimes")?.addEventListener("click", (e) => {
     runDeployRuntime("all_missing", e.currentTarget);
@@ -2347,6 +2385,33 @@ async function bootApp() {
     } catch (e) { toast(e.message, true); }
   });
 
+  // DualSense Speaker & Police Radio Listeners
+  document.getElementById("cfgDsSpeaker")?.addEventListener("change", (e) => {
+    const radioEl = document.getElementById("cfgDsPoliceRadio");
+    if (radioEl) radioEl.disabled = !e.target.checked;
+  });
+  document.getElementById("btnRefreshDsAudio")?.addEventListener("click", () => {
+    refreshDualSenseAudioStatus(false);
+  });
+  document.getElementById("btnTestDsSpeaker")?.addEventListener("click", async (e) => {
+    const btn = e.currentTarget;
+    const gainDb = Number(document.getElementById("cfgDsSpeakerGain")?.value ?? "6");
+    btn.disabled = true;
+    const oldText = btn.textContent;
+    btn.textContent = "🔊 正在播放警用呼叫音...";
+    try {
+      const r = await invoke("test_dualsense_speaker", { gain_db: gainDb });
+      toast(r.message);
+      refreshDualSenseAudioStatus(true);
+    } catch (err) {
+      toast(err.message, true);
+      refreshDualSenseAudioStatus(true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = oldText;
+    }
+  });
+
   // Initial Bootstrap
   try {
     const boot = await invoke("get_bootstrap");
@@ -2358,6 +2423,7 @@ async function bootApp() {
     if (boot.session_summary) renderSessionSummary(boot.session_summary);
     if (boot.warmup_needed) document.getElementById("warmupBanner")?.classList.remove("hidden");
     refreshHealth();
+    refreshDualSenseAudioStatus(true);
     refreshFeedbackAccount();
     checkForUpdate(false);
     if (boot.state && (!boot.state.has_game_exe || boot.live_save_files === 0)) {

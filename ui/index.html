@@ -350,6 +350,12 @@
                     <option value="1920x1080">1920×1080（1080 标准）</option>
                   </select>
                 </label>
+                <label>显示模式
+                  <select id="cfgDisplayMode" class="input-select">
+                    <option value="borderless">无边框全屏（推荐 · Alt+Enter）</option>
+                    <option value="windowed">窗口模式（可拖拽缩放）</option>
+                  </select>
+                </label>
                 <label>硬件光追（RT）
                   <select id="cfgRt" class="input-select">
                     <option value="hardware">开启硬件光追（推荐）</option>
@@ -407,7 +413,7 @@
                     <option value="dlss">DLSS-G（RTX 40/50）</option>
                   </select>
                 </label>
-                <label style="grid-column:span 2">低延迟（Reflex）
+                <label>低延迟（Reflex）
                   <select id="iniReflex" class="input-select">
                     <option value="off">关闭（稳 60 消拍频）</option>
                     <option value="on">开启（配帧生成）</option>
@@ -491,6 +497,35 @@
                 <label class="chk-row"><input type="checkbox" id="cfgSimpleOverlay" /><span>简版中文浮层 (F9/F10)</span></label>
                 <label class="chk-row"><input type="checkbox" id="cfgDsTriggers" /><span>手柄自适应扳机</span></label>
                 <label class="chk-row"><input type="checkbox" id="cfgDsHaptics" /><span>手柄精细震动</span></label>
+              </div>
+              <div style="margin-top:16px;padding:12px 14px;border-radius:10px;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.22)">
+                <div class="card-title-row" style="margin-bottom:8px">
+                  <span style="font-weight:700;font-size:13px;color:var(--text)">🔊 PS5 手柄内置扬声器与警用频道播报</span>
+                  <span class="tag badge-neutral" id="dsAudioStatusBadge">检测手柄音频中...</span>
+                </div>
+                <div class="muted" id="dsAudioHint" style="margin-bottom:10px;font-size:12px">
+                  需使用 USB 数据线直连 PS5 DualSense 手柄（仅自研 CCF 2.0 内核支持）；游戏内通缉警用频道将自动从手柄扬声器播报，插上 3.5mm 耳机时自动切至耳机口。
+                </div>
+                <div class="toggle-grid" style="margin-bottom:10px">
+                  <label class="chk-row"><input type="checkbox" id="cfgDsSpeaker" /><span>启用 PS5 手柄内置扬声器</span></label>
+                  <label class="chk-row"><input type="checkbox" id="cfgDsPoliceRadio" /><span>游戏内警用频道通过手柄播报</span></label>
+                </div>
+                <div class="form-grid" style="align-items:end">
+                  <label>手柄扬声器音量增益
+                    <select id="cfgDsSpeakerGain" class="input-select">
+                      <option value="-6">-6 dB（轻柔）</option>
+                      <option value="0">0 dB（原厂默认）</option>
+                      <option value="3">+3 dB（清晰）</option>
+                      <option value="6">+6 dB（响亮推荐）</option>
+                      <option value="9">+9 dB（强力清晰）</option>
+                      <option value="12">+12 dB（最大音量）</option>
+                    </select>
+                  </label>
+                  <div class="btn-row" style="gap:8px;flex-wrap:wrap">
+                    <button type="button" class="btn-primary btn-sm" id="btnTestDsSpeaker">🔊 一键测试手柄发声</button>
+                    <button type="button" class="btn-ghost btn-sm" id="btnRefreshDsAudio">🔄 刷新手柄状态</button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>

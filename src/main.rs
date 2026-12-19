@@ -3,6 +3,7 @@
 mod bindings;
 mod config;
 mod diag_export;
+mod dualsense_audio;
 mod engines;
 mod feedback;
 mod hardware;
@@ -982,6 +983,21 @@ fn handle_command(
             let root = root_lock.lock().unwrap().clone();
             let cfg = bindings::load_bindings(&root);
             Ok(serde_json::to_value(cfg).map_err(|e| e.to_string())?)
+        }
+        "get_dualsense_audio_status" => {
+            let status = dualsense_audio::inspect_dualsense_audio();
+            Ok(serde_json::to_value(status).map_err(|e| e.to_string())?)
+        }
+        "test_dualsense_speaker" => {
+            let gain_db = req
+                .args
+                .get("gain_db")
+                .and_then(|v| v.as_i64())
+                .map(|v| (v as i32).clamp(-12, 15))
+                .unwrap_or(6);
+            let msg = dualsense_audio::test_dualsense_speaker(gain_db)?;
+            let status = dualsense_audio::inspect_dualsense_audio();
+            Ok(json!({ "message": msg, "status": status }))
         }
         "apply_bindings_preset" => {
             let preset = req.args.get("preset").and_then(|v| v.as_str()).ok_or("缺少 preset 参数")?;

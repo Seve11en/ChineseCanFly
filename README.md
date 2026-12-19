@@ -1,24 +1,37 @@
-# 🦸‍♂️ 中国人能飞 2.0（v2.0.0 正式版 · 自研原生 DLSS 5 · 三架构 PGO · 零失败更新 · 运行库一键补齐）
+# 🦸‍♂️ 中国人能飞 2.0（v2.0.1 最新 · PS5 手柄警用频道播报 · 默认无边框全屏 · 自研原生 DLSS 5）
 
 专为 PC 玩家打造的 **游戏开源中文极速启动平台**（Rust + WebView2 原生轻量化，GPL-3.0 开源）。
 **N卡 / A卡 / Intel 显卡全系共用同一个纯净发布包**，一套启动器整合 **自研 Zen 5 / Zen 4 / 通用 AVX2 三架构 PGO+Fat-LTO 满血内核（原生支持 DLSS 5 神经渲染 + 中文赛博 F9/F10）**、**VODKA v0.7.7 开源移植**、**LARP v0.6 开源移植** 以及 **PengVIn Linux 专属独立端口**，三大 Windows 引擎**共享存档 / MOD / 键位，严格隔离着色器缓存槽**。
 
 ---
 
-## 📦 立即下载（v2.0.0 纯净正式版 · N/A/Intel 全卡统一）
+## 📦 立即下载（最新 v2.0.1 热更新补丁 · 基于 v2.0.0 完整整合包）
 
-> **100% 纯净封装**：经自动化 CRC32 与洁净审计确认 **0 个人存档、0 第三方 MOD 夹带、0 运行日志、0 邮箱缓存、0 历史实验版内核**，解压即用，内置完整《使用说明.txt》。
-> - **☁️ 夸克网盘国内高速下载（推荐，439.05 MB 完整纯净整合包）**：https://pan.quark.cn/s/6dcb67785e4d · 提取码：`AqWb`（夸克 APP 口令：`/~12a33d6uGs~:/`）
-> - **GitHub 发布页直达**：[v2.0.0 正式版发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
+> **老用户无损秒升（推荐）**：已有 `v2.0.0` 玩家直接在启动器内点击 **「检查更新 → 一键更新」** 即可 2 秒升级至 `v2.0.1`（仅 `6.46 MB`，存档 / MOD / 内核 / 着色器缓存 100% 保留）。
+> **新用户一步到位**：先下载 `v2.0.0` 完整纯净整合包（解压即用），打开后点一次「检查更新」即升级到最新 `v2.0.1`：
+> - **☁️ 夸克网盘国内高速下载（v2.0.0 完整纯净整合包，439.05 MB）**：https://pan.quark.cn/s/6dcb67785e4d · 提取码：`AqWb`（夸克 APP 口令：`/~12a33d6uGs~:/`）
+> - **GitHub 发布页直达**：[v2.0.1 轻量热更新补丁](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.1) · [v2.0.0 完整正式版](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
 
 | 发布包 | 体积 | 适用场景 |
 |---|---|---|
-| **`ChineseCanFly-v2.0.0-Full-AllInOne.zip`** | `439.05 MB` | **新用户推荐一步到位**：含启动器 + Zen 5 / Zen 4 / 通用 AVX2 三架构原生 DLSS 5 内核 + VODKA v0.7.7 + LARP v0.6 + 全套运行库与 DLSS 5 + 《使用说明.txt》 |
-| **`ChineseCanFly-v2.0.0-LauncherOnly.zip`** | `6.45 MB` | **仅升级启动器外壳**（或在启动器内点击「检查更新」一键无损热更新） |
+| **`ChineseCanFly-v2.0.1-LauncherOnly.zip`** | `6.46 MB` | **v2.0.1 轻量热更新补丁（最新）**：新增 PS5 手柄内置扬声器 & 警用频道播报面板（含一键发声试听）+ 默认 DX12 无边框全屏，直接覆盖或启动器内一键升级 |
+| **`ChineseCanFly-v2.0.0-Full-AllInOne.zip`** | `439.05 MB` | **新用户推荐完整整合包**：含启动器 + Zen 5 / Zen 4 / 通用 AVX2 三架构原生 DLSS 5 内核 + VODKA v0.7.7 + LARP v0.6 + 全套运行库与 DLSS 5 + 《使用说明.txt》 |
 | **`ChineseCanFly-v2.0.0-RuntimePack.zip`** | `182.85 MB` | **独立基础运行库包**（D3D12 / DLSS / Streamline / FSR / XeSS / SDL3 / locales，供启动器内「一键补齐缺失运行库」自动拉取） |
 | **`ChineseCanFly-v2.0.0-DLSS5-NR.zip`** | `189.02 MB` | **独立 DLSS 5 神经渲染前置包**（`dlss-nr-compat/nvngx_dlssnr.dll`，供启动器内「一键部署 DLSS 5 前置」自动拉取） |
 | **`ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip`** | `11.49 MB` | **单独获取自研 Zen 5 PGO 内核（原生 DLSS 5）**（9800X3D / 9950X3D 等专享） |
 | **`ChineseCanFly-v2.0.0-CCFKernel-Zen4-PGO.zip`** | `11.49 MB` | **单独获取自研 Zen 4 PGO 内核（原生 DLSS 5）**（7800X3D / 7950X3D / 7840H 等专享） |
+
+---
+
+## ✨ v2.0.1 轻量热更新亮点
+
+1. **PS5 DualSense 手柄内置扬声器与游戏内警用频道播报（含一键发声测试）**
+   - 「画质与引擎 → 基础画质」新增专属手柄扬声器控制面板，实时检测 USB 有线 4 声道 DualSense 音频设备与 3.5mm 耳机插入状态。
+   - 支持独立开关 **「启用 PS5 手柄内置扬声器」**、**「游戏内警用频道通过手柄播报」** 以及 **`-6 dB ~ +12 dB` 音量增益（默认 `+6 dB` 响亮推荐）**；关闭手柄震动时仍自动保留 4 声道音频管线，不影响警用频道手柄发声。
+   - 内置 **「🔊 一键测试手柄发声」**，无需启动游戏即可通过 USB HID 路由切换 + 4 声道 WASAPI 直接在 PS5 手柄内置扬声器播放警用无线电呼叫音。
+2. **新增「显示模式」设置（默认启动即 DX12 无边框全屏）**
+   - 启动游戏自动透传 `LARP_DISPLAY_MODE=borderless` 并同步写入 `settings.ini`，一进游戏即无边框全屏（Flip Model 零额外延迟，支持 G-SYNC/VRR 与丝滑 `Alt+Tab`），随时可按 `Alt + Enter` 切换窗口/全屏。
+3. **跨盘资产扫描增强**：自动兼容识别 `v2.0` 多引擎分槽着色器缓存根目录（`cache/ccf-zen`、`vodka`、`larp`）。
 
 ---
 
@@ -55,9 +68,10 @@ cargo test
 cargo build --release
 ```
 
-## 🔐 v2.0.0 校验清单（SHA-256）
+## 🔐 校验清单（SHA-256）
 
 ```text
+cfef5aa26a3c642a900e1d2320027a63e6da73443d294675042cfb76351dc4e0  ChineseCanFly-v2.0.1-LauncherOnly.zip
 d3c8c3d64ffb5a9da3d7c139172bb7053588ae660afdc9d2bd314154ee97511b  ChineseCanFly-v2.0.0-LauncherOnly.zip
 b31e37d353df3ab0699f517dfae69fcd2876ecc8502573b5f9a54bac05b810fd  ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip
 19e24b251b29d57a00bbdb2dfa176326bc950a8243c8958058037c14d3ee03aa  ChineseCanFly-v2.0.0-CCFKernel-Zen4-PGO.zip

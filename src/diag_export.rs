@@ -244,7 +244,7 @@ pub fn export_diagnostic_zip(
 
     let mut summary = String::new();
     summary.push_str("======================================================\r\n");
-    summary.push_str("  中国人能飞启动器 v2.0.0 · 三引擎脱敏排障报告\r\n");
+    summary.push_str(concat!("  中国人能飞启动器 v", env!("CARGO_PKG_VERSION"), " · 三引擎脱敏排障报告\r\n"));
     summary.push_str(&format!("  当前启动项: {} (版本: {})\r\n", st.active_engine, st.engine_versions.get(&st.active_engine).map(String::as_str).unwrap_or("未选")));
     summary.push_str(&format!("  共享存档目录: {}\r\n", sanitize_text(&st.data_dir)));
     summary.push_str(&format!("  共享 MOD 目录: {}\r\n", sanitize_text(&st.mods_dir)));
