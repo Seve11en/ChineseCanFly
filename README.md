@@ -57,10 +57,10 @@ cargo build --release
 ## 🔐 v2.0.0 校验清单（SHA-256）
 
 ```text
-e86e65611eefba4da96668f5f06db07243910d0b89561da5046fc737efa7004d  ChineseCanFly-v2.0.0-LauncherOnly.zip
-f80f7381c1baff663a93504f42f5b203dbcb19e96d703516f05eefea0071b66d  ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip
-5f4ddce30ab5c9f8d3c30aa3c15b21f95fb0558719fd2c8e7ce32ffe1ecec6b5  ChineseCanFly-v2.0.0-CCFKernel-Zen4-PGO.zip
+d3c8c3d64ffb5a9da3d7c139172bb7053588ae660afdc9d2bd314154ee97511b  ChineseCanFly-v2.0.0-LauncherOnly.zip
+b31e37d353df3ab0699f517dfae69fcd2876ecc8502573b5f9a54bac05b810fd  ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip
+19e24b251b29d57a00bbdb2dfa176326bc950a8243c8958058037c14d3ee03aa  ChineseCanFly-v2.0.0-CCFKernel-Zen4-PGO.zip
 d98b5268d8d181e7a52133f9d8304902b253d9b5e533073620d58f900e3d941f  ChineseCanFly-v2.0.0-RuntimePack.zip
 8cab825b0e3a19ded96b2d49047651691845edbe3f0280d3696b8cf52fb8a0b9  ChineseCanFly-v2.0.0-DLSS5-NR.zip
-a93bfa5ee768edac5f9647f787c2134a0604cb995d1b140165b33125f2e07254  ChineseCanFly-v2.0.0-Full-AllInOne.zip
+4dc97036cd5c58c1478a40bbf17e2105bc9a8bdb238b57f8ed2afd572715561c  ChineseCanFly-v2.0.0-Full-AllInOne.zip
 ```
