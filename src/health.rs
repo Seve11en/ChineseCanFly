@@ -77,10 +77,12 @@ pub fn disable_game_dvr() -> Result<String, String> {
     Ok("已关闭 Xbox Game Bar 后台录制（GameDVR），有效减少游戏微卡顿与 1% Low 波动".into())
 }
 
-/// Locate a bundled CCF / LARP / VODKA kernel executable that supports the `nv-profile` subcommand.
+/// Locate a CPU-safe bundled LARP / VODKA / universal-AVX2 CCF executable that supports `nv-profile`.
+/// CRITICAL: Never pick an AVX-512 `znver5`/`znver4` binary on Intel / Zen 3 CPUs, otherwise
+/// running `nv-profile` on startup triggers the kernel's "incompatible CPU" MessageBox!
 fn find_nv_profile_kernel_exe(root: &Path) -> Option<PathBuf> {
+    // 1. Prefer universal AVX2 engines (LARP & VODKA) first — guaranteed safe on Intel & all AMD CPUs
     for eid in [
-        crate::engines::ENGINE_CCF_ZEN,
         crate::engines::ENGINE_LARP,
         crate::engines::ENGINE_VODKA,
     ] {
@@ -92,10 +94,34 @@ fn find_nv_profile_kernel_exe(root: &Path) -> Option<PathBuf> {
             }
         }
     }
-    for name in ["ccf-kernel-2.0.exe", "vodka.exe", "larp.exe"] {
+    // 2. Fall back to CCF-Zen universal AVX2 builds first (explicitly skipping znver5/znver4)
+    let ccf_installed = crate::engines::list_installed_versions(root, crate::engines::ENGINE_CCF_ZEN, "");
+    if let Some(univ) = ccf_installed.iter().find(|v| {
+        let low = v.tag.to_ascii_lowercase();
+        !low.contains("znver5") && !low.contains("znver4") && Path::new(&v.exe_path).is_file()
+    }) {
+        return Some(PathBuf::from(&univ.exe_path));
+    }
+    // 3. Root fallback executables (excluding znver4/znver5)
+    for name in ["larp.exe", "vodka.exe", "ccf-kernel-2.0.exe"] {
         let p = root.join(name);
         if p.is_file() {
             return Some(p);
+        }
+    }
+    // 4. Last resort: only invoke znver4/znver5 binary if the live host CPU genuinely has AVX-512
+    let host_has_avx512 = is_x86_feature_detected!("avx512f")
+        && is_x86_feature_detected!("avx512bw")
+        && is_x86_feature_detected!("avx512dq")
+        && is_x86_feature_detected!("avx512vl")
+        && is_x86_feature_detected!("avx512vnni")
+        && is_x86_feature_detected!("avx512bf16");
+    if host_has_avx512 {
+        if let Some(first) = ccf_installed.first() {
+            let p = PathBuf::from(&first.exe_path);
+            if p.is_file() {
+                return Some(p);
+            }
         }
     }
     None
@@ -882,5 +908,34 @@ mod tests {
 
         let def_out = "ccf-kernel-2.0.exe: no custom profile (driver default)\n";
         assert_eq!(parse_nv_shader_heap_mb(def_out), None);
+    }
+
+    #[test]
+    fn nv_profile_picker_skips_znver5_in_favor_of_universal_avx2() {
+        let tmp = std::env::temp_dir().join(format!("ccf_nv_prof_safe_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let z5 = tmp.join("engines").join("ccf-zen").join("ccf2-v204-znver5-pgo-20261219");
+        let u6 = tmp.join("engines").join("ccf-zen").join("ccf2-stage6-ui-unified-20261219");
+        let lp = tmp.join("engines").join("larp").join("v0.6-local");
+        fs::create_dir_all(&z5).unwrap();
+        fs::create_dir_all(&u6).unwrap();
+        fs::write(z5.join("ccf-kernel-2.0.exe"), b"MZ-znver5").unwrap();
+        fs::write(u6.join("ccf-kernel-2.0.exe"), b"MZ-avx2").unwrap();
+
+        // Without LARP/VODKA installed, must still pick universal AVX2 CCF build instead of znver5
+        let picked1 = find_nv_profile_kernel_exe(&tmp).expect("must find universal AVX2 build");
+        assert!(
+            picked1.to_string_lossy().contains("stage6-ui-unified"),
+            "must never select znver5 when universal AVX2 exists, got {:?}",
+            picked1
+        );
+
+        // When LARP is installed, prefers LARP universal binary
+        fs::create_dir_all(&lp).unwrap();
+        fs::write(lp.join("larp.exe"), b"MZ-larp").unwrap();
+        let picked2 = find_nv_profile_kernel_exe(&tmp).expect("must find larp.exe");
+        assert!(picked2.to_string_lossy().ends_with("larp.exe"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

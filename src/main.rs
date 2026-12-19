@@ -247,6 +247,13 @@ fn handle_command(
             let root = root_lock.lock().unwrap().clone();
             let st_pre = config::load_state(&root, &hw);
             // P0-3: Verified safety save snapshot before switching/installing engine version (aborts on backup error)
+            if eid == engines::ENGINE_CCF_ZEN && !engines::is_ccf_tag_compatible_with_hw(tag, &hw) {
+                return Err(format!(
+                    "当前 CPU（{}）不支持该内核所需的 Zen 4/5 AVX-512 指令集，请选择通用 AVX2 版本（{}）或使用 VODKA 启动项",
+                    hw.cpu_name,
+                    engines::CCF_STAGE6_UI_TAG
+                ));
+            }
             saves_mods::auto_backup_before_event(&root, Path::new(&st_pre.data_dir), eid, "换内核前自动快照", 10)?;
 
             let meta = engines::install_engine_version(&root, eid, tag, name, download_url)?;

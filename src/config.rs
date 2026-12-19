@@ -497,10 +497,16 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         }
         let cur = engine_versions.get(eid).cloned().unwrap_or_default();
         let inst = engines::list_installed_versions(root, eid, &cur);
-        if cur.is_empty() || !inst.iter().any(|x| x.tag == cur) {
+        let ccf_incompatible = eid == ENGINE_CCF_ZEN
+            && !cur.is_empty()
+            && !engines::is_ccf_tag_compatible_with_hw(&cur, hw);
+        if cur.is_empty() || !inst.iter().any(|x| x.tag == cur) || ccf_incompatible {
             let preferred = if eid == ENGINE_CCF_ZEN {
                 let want = engines::preferred_ccf_tag_for_hw(hw);
-                inst.iter().find(|x| x.tag == want).or_else(|| inst.first())
+                inst.iter()
+                    .find(|x| x.tag == want)
+                    .or_else(|| inst.iter().find(|x| engines::is_ccf_tag_compatible_with_hw(&x.tag, hw)))
+                    .or_else(|| inst.first())
             } else {
                 inst.first()
             };

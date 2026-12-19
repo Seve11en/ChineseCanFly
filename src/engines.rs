@@ -515,6 +515,19 @@ pub fn preferred_ccf_tag_for_hw(hw: &HardwareProfile) -> &'static str {
     }
 }
 
+/// Returns whether a given `ccf-zen` version tag is instruction-set compatible with `hw`.
+/// Blocks Intel / older AMD CPUs without AVX-512 from accidentally selecting `znver5`/`znver4`.
+pub fn is_ccf_tag_compatible_with_hw(tag: &str, hw: &HardwareProfile) -> bool {
+    let low = tag.to_ascii_lowercase();
+    if low.contains("znver5") {
+        is_zen5_cpu(hw)
+    } else if low.contains("znver4") {
+        is_zen4_or_zen5_cpu(hw)
+    } else {
+        true
+    }
+}
+
 /// Recommend the best engine launch item for this machine's CPU × GPU architecture.
 pub fn recommend_engine_for_hardware(hw: &HardwareProfile) -> (&'static str, String) {
     if is_linux_host() && hw.gpu_vendor == "amd" {
