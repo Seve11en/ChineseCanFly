@@ -31,6 +31,8 @@ const appState = {
   updateInfo: null,
   modalEngineId: null,
   modalVersions: [],
+  runtimeOverview: null,
+  deployingRuntime: false,
 };
 
 function escHtml(s) {
@@ -78,14 +80,25 @@ function appendTerminal(line) {
 window.__viceEvent = (name, payload) => {
   if (name === "log_line") {
     appendTerminal(payload.line);
+  } else if (name === "runtime_progress") {
+    renderRuntimeProgress(payload);
   } else if (name === "proc_exit") {
     appState.running = false;
     renderRunButtons();
+    if (payload.warmup_done) {
+      document.getElementById("warmupBanner")?.classList.add("hidden");
+      toast("着色器满核预热完成！现在启动游戏丝滑零卡顿！");
+    }
+    if (payload.session_summary) {
+      renderSessionSummary(payload.session_summary);
+    }
     if (payload.device_removed) {
       const cb = document.getElementById("crashBanner");
       if (cb) cb.classList.remove("hidden");
       toast("检测到显卡驱动重置（Device Removed），已弹出防崩溃修复建议！", true);
-    } else {
+    } else if (payload.report && payload.report.crashed_with_mods) {
+      toast(`检测到开启 ${payload.report.active_mods_count} 个 MOD 时异常退出，首页已提供一键无 MOD 安全重试！`, true);
+    } else if (!payload.warmup_done) {
       toast(`进程已结束 (${payload.kind}, exit=${payload.code})`);
     }
   }
@@ -370,6 +383,7 @@ function renderEngines(engOv) {
     }
   }
   syncDlss5PresetButtons();
+  refreshRuntimeOverview();
 }
 
 function getDlss5SystemRecommendation() {
@@ -1005,18 +1019,39 @@ function renderSavesMods(ov) {
 
   const bList = document.getElementById("backupList");
   bList.innerHTML = (!ov.backups || ov.backups.length === 0)
-    ? `<div class="muted" style="padding:12px">暂无快照，点击右上角「创建存档快照」立即备份</div>`
-    : ov.backups.map((b) => `
+    ? `<div class="muted" style="padding:12px">暂无快照，点击右上角「创建存档快照」立即备份（每次启动与换内核前也会自动安全快照）</div>`
+    : ov.backups.map((b) => {
+      const lockBadge = b.locked ? `<span class="tag tag-lock">📌 已锁定</span>` : "";
+      const autoBadge = b.auto ? `<span class="tag tag-auto">自动</span>` : "";
+      const shaShort = b.sha256 ? ` · SHA ${b.sha256.slice(0, 8)}` : "";
+      const titleLabel = b.label ? `${escHtml(b.label)} <span class="muted" style="font-weight:400;font-size:11.5px">(${escHtml(b.name)})</span>` : escHtml(b.name);
+      return `
       <div class="list-row">
         <div>
-          <div class="list-row-title">${escHtml(b.name)}</div>
-          <div class="list-row-sub">${escHtml(b.modified)} · ${b.file_count} 文件 · ${b.size_kb} KB</div>
+          <div class="list-row-title">${titleLabel} ${lockBadge} ${autoBadge}</div>
+          <div class="list-row-sub">${escHtml(b.modified)} · ${b.file_count} 文件 · ${b.size_kb} KB${escHtml(shaShort)}</div>
         </div>
         <div class="btn-row">
+          <button class="btn-ghost btn-sm" onclick="toggleSaveLock('${escHtml(b.name)}', ${!b.locked})">${b.locked ? "解锁" : "📌锁定"}</button>
+          <button class="btn-ghost btn-sm" onclick="renameSave('${escHtml(b.name)}', '${escHtml(b.label || "")}')">备注</button>
           <button class="btn-ghost btn-sm" onclick="restoreSave('${escHtml(b.name)}')">恢复</button>
-          <button class="btn-danger btn-sm" onclick="deleteSave('${escHtml(b.name)}')">删除</button>
+          <button class="btn-danger btn-sm" ${b.locked ? "disabled title='已锁定章节，请先解锁'" : ""} onclick="deleteSave('${escHtml(b.name)}')">删除</button>
         </div>
-      </div>`).join("");
+      </div>`;
+    }).join("");
+
+  const activeBadge = document.getElementById("modActiveBadge");
+  if (activeBadge) {
+    activeBadge.textContent = `（启用 ${ov.active_mod_count || 0} / 共 ${(ov.mods || []).length}）`;
+  }
+  const btnSusp = document.getElementById("btnSuspendAllMods");
+  const btnRest = document.getElementById("btnRestoreAllMods");
+  if (btnSusp) btnSusp.classList.toggle("hidden", (ov.active_mod_count || 0) === 0);
+  if (btnRest) {
+    const showRest = !!ov.has_suspended_mods || ((ov.mods || []).some((m) => !m.enabled) && (ov.active_mod_count || 0) === 0);
+    btnRest.classList.toggle("hidden", !showRest);
+    btnRest.textContent = ov.has_suspended_mods ? `一键恢复全部 (${ov.suspended_mod_count})` : "一键恢复全部";
+  }
 
   const mList = document.getElementById("modList");
   mList.innerHTML = (!ov.mods || ov.mods.length === 0)
@@ -1030,6 +1065,18 @@ function renderSavesMods(ov) {
         <button class="btn-ghost btn-sm" onclick="toggleMod('${escHtml(m.file_name)}', ${!m.enabled})">${m.enabled ? "禁用" : "启用"}</button>
       </div>`).join("");
 
+  const cList = document.getElementById("communityModList");
+  if (cList) {
+    cList.innerHTML = (ov.community_mods || []).map((cm) => `
+      <div class="list-row">
+        <div>
+          <div class="list-row-title">${escHtml(cm.name)} ${cm.installed ? `<span class="tag tag-ok">${cm.enabled ? "已安装" : "已禁用"}</span>` : `<span class="tag tag-info">社区精选</span>`}</div>
+          <div class="list-row-sub">${escHtml(cm.summary)} · ${escHtml(cm.compat_note)}</div>
+        </div>
+        <button class="btn-safe btn-sm" onclick="installCommunityMod('${escHtml(cm.repo)}', this)">${cm.installed ? "重装/更新" : "一键安装"}</button>
+      </div>`).join("");
+  }
+
   const sw = ov.swap_cfg;
   const wrap = document.getElementById("swapFormWrap");
   wrap.innerHTML = (!sw || !sw.exists)
@@ -1042,11 +1089,36 @@ function renderSavesMods(ov) {
       <label>男主服装编号<input class="input-text" id="swJasonLook" value="${escHtml(sw.jason_look)}"/></label>
       <label class="chk-row"><input type="checkbox" id="swWardrobe" ${sw.wardrobe ? "checked" : ""}/><span>允许衣柜/理发店</span></label>
       <label class="chk-row"><input type="checkbox" id="swPlaces" ${sw.swap_places ? "checked" : ""}/><span>过场同步替换</span></label>
+      <div class="muted" style="grid-column:span 2;font-size:12px;line-height:1.5;margin-top:4px">
+        提示：需在共享 MOD 目录启用 <code>protagonist-swap.dll</code> 才生效；换模若出现人物缺身体/皮肤透明（如部分 NPC 服装编号 15），请将服装编号改为 <code>0</code>。
+      </div>
     `;
 
   document.getElementById("btnOpenSaves").onclick = () => invoke("open_path", { path: ov.live_saves_dir });
   document.getElementById("btnOpenMods").onclick = () => invoke("open_path", { path: ov.mods_dir });
 }
+
+window.toggleSaveLock = async (name, locked) => {
+  try { const r = await invoke("toggle_save_lock", { name, locked }); renderSavesMods(r.overview); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.renameSave = async (name, currentLabel) => {
+  const label = window.prompt("请输入该存档快照的章节备注（留空清除）：", currentLabel || "");
+  if (label === null) return;
+  try { const r = await invoke("rename_save_backup", { name, label }); renderSavesMods(r.overview); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.installCommunityMod = async (repo, btn) => {
+  if (btn) { btn.disabled = true; btn.textContent = "下载校验中..."; }
+  try {
+    const r = await invoke("install_community_mod", { repo });
+    renderSavesMods(r.overview);
+    toast(r.message);
+  } catch (e) {
+    toast(e.message, true);
+    if (btn) { btn.disabled = false; btn.textContent = "一键安装"; }
+  }
+};
 
 window.restoreSave = async (name) => {
   try { const r = await invoke("restore_save", { name }); renderSavesMods(r.overview); toast(r.message); }
@@ -1177,26 +1249,329 @@ window.applyDiscoveredCache = async (i) => {
   catch (e) { toast(e.message, true); }
 };
 
-/* ==================== HEALTH ==================== */
+/* ==================== HEALTH & SESSION REPORTS ==================== */
+function formatDurationZh(sec) {
+  const s = Math.max(0, Number(sec) || 0);
+  if (s < 60) return `${s} 秒`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} 分钟`;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return rem ? `${h} 小时 ${rem} 分` : `${h} 小时`;
+}
+
+function renderSessionSummary(sum) {
+  appState.sessionSummary = sum;
+  // 1. Mod-crash recovery banner on Home
+  const mb = document.getElementById("modCrashBanner");
+  if (mb) {
+    if (sum && sum.pending_mod_crash) {
+      const p = sum.pending_mod_crash;
+      document.getElementById("modCrashDesc").textContent =
+        `上次运行【${p.engine_title}】开启了 ${p.active_mods_count} 个 MOD 后异常退出（退出码 ${p.exit_code} · ${p.ended_at}），点击右侧一键禁用 MOD 安全重试。`;
+      mb.classList.remove("hidden");
+    } else {
+      mb.classList.add("hidden");
+    }
+  }
+
+  // 2. Latest session compact report card on Home
+  const homeCard = document.getElementById("sessionHomeCard");
+  if (homeCard) {
+    const latest = sum && sum.latest;
+    if (!latest) {
+      homeCard.classList.add("hidden");
+    } else {
+      homeCard.classList.remove("hidden");
+      document.getElementById("sessionHomeCause").textContent =
+        `${latest.engine_title} (${latest.engine_version}) · ${latest.cause_title}`;
+      document.getElementById("sessionHomeTip").textContent = latest.cause_tip || "";
+      const chips = [];
+      if (latest.sample_count > 0) {
+        chips.push(`<span class="sess-chip good">平均 <b>${latest.avg_fps}</b> FPS</span>`);
+        chips.push(`<span class="sess-chip">1% Low <b>${latest.low_1_fps}</b> FPS</span>`);
+        chips.push(`<span class="sess-chip ${latest.stutters_per_min >= 2 ? "warn" : "good"}">卡顿 <b>${latest.stutters_per_min}</b> 次/分</span>`);
+        if (latest.peak_vram_mb > 0) chips.push(`<span class="sess-chip">峰值显存 <b>${(latest.peak_vram_mb / 1024).toFixed(1)} GB</b></span>`);
+      }
+      chips.push(`<span class="sess-chip">时长 <b>${formatDurationZh(latest.duration_sec)}</b></span>`);
+      if (latest.delta_vs_prev) {
+        const d = latest.delta_vs_prev;
+        const sign = d.fps_diff >= 0 ? "+" : "";
+        chips.push(`<span class="sess-chip ${d.fps_diff >= 0 ? "good" : "warn"}">对比上局 <b>${sign}${d.fps_diff} FPS</b></span>`);
+      }
+      document.getElementById("sessionHomeMetrics").innerHTML = chips.join("");
+    }
+  }
+
+  // 3. Full session history list in Health tab
+  const badge = document.getElementById("sessionPlaytimeBadge");
+  if (badge && sum) {
+    badge.textContent = `累计游玩：${formatDurationZh(sum.total_playtime_sec)} · 共 ${sum.total_sessions || 0} 局`;
+  }
+  const list = document.getElementById("sessionHistoryList");
+  if (list) {
+    const rows = (sum && sum.history) || [];
+    if (rows.length === 0) {
+      list.innerHTML = `<div class="muted" style="padding:10px">暂无对局记录。正常启动并游玩一次后，这里会自动生成帧率战报与卡顿原因诊断。</div>`;
+    } else {
+      list.innerHTML = rows.slice(0, 8).map((r) => {
+        const tagCls = r.cause_code === "smooth" ? "tag-ok" : r.cause_code === "crash" ? "tag-bad" : "tag-info";
+        const fpsStr = r.sample_count > 0
+          ? `均 ${r.avg_fps} FPS · 1% Low ${r.low_1_fps} · 卡顿 ${r.stutters_per_min}/分 · CPU ${r.avg_prep_ms}ms / GPU ${r.avg_gpu_ms}ms`
+          : `采样不足（时长 ${formatDurationZh(r.duration_sec)}）`;
+        const deltaStr = r.delta_vs_prev
+          ? ` · 较上局 ${r.delta_vs_prev.fps_diff >= 0 ? "+" : ""}${r.delta_vs_prev.fps_diff} FPS`
+          : "";
+        return `<div class="list-row">
+          <div>
+            <div class="list-row-title">${escHtml(r.engine_title)} (${escHtml(r.engine_version)}) <span class="tag ${tagCls}">${escHtml(r.cause_title)}</span></div>
+            <div class="list-row-sub">${escHtml(r.ended_at)} · ${escHtml(r.resolution)} · ${escHtml(fpsStr)}${escHtml(deltaStr)}</div>
+            <div class="muted" style="font-size:11.5px;margin-top:3px">建议：${escHtml(r.cause_tip)}</div>
+          </div>
+          <span class="tag tag-auto">${formatDurationZh(r.duration_sec)}</span>
+        </div>`;
+      }).join("");
+    }
+  }
+}
+
+function renderRuntimeProgress(p) {
+  if (!p) return;
+  const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+  const detail = p.detail || "正在处理...";
+  const isDlss5 = p.target === "dlss5" || p.target === "dlss5_nr";
+
+  // Health tab progress banner
+  const hWrap = document.getElementById("runtimeDeployProgress");
+  if (hWrap) {
+    hWrap.classList.remove("hidden");
+    const tEl = document.getElementById("runtimeProgressTitle");
+    if (tEl) tEl.textContent = isDlss5 ? "正在一键部署 DLSS 5 前置文件..." : "正在一键补齐运行库...";
+    const pEl = document.getElementById("runtimeProgressPct");
+    if (pEl) pEl.textContent = `${pct}%`;
+    const mEl = document.getElementById("runtimeProgressText");
+    if (mEl) mEl.textContent = detail;
+    const fEl = document.getElementById("runtimeProgressFill");
+    if (fEl) fEl.style.width = `${pct}%`;
+    if (p.phase === "done") {
+      setTimeout(() => { if (!appState.deployingRuntime) hWrap.classList.add("hidden"); }, 4200);
+    }
+  }
+
+  // DLSS 5 tab inline progress bar
+  const dWrap = document.getElementById("dlss5ProgressWrap");
+  if (dWrap && isDlss5) {
+    dWrap.classList.remove("hidden");
+    const dm = document.getElementById("dlss5ProgressText");
+    if (dm) dm.textContent = `${pct}% · ${detail}`;
+    const df = document.getElementById("dlss5ProgressFill");
+    if (df) df.style.width = `${pct}%`;
+    if (p.phase === "done") {
+      setTimeout(() => { if (!appState.deployingRuntime) dWrap.classList.add("hidden"); }, 4200);
+    }
+  }
+}
+
+function renderRuntimeOverview(ov) {
+  if (!ov) return;
+  appState.runtimeOverview = ov;
+
+  // 1. Update top "一键补齐缺失运行库" button in Health tab
+  const repBtn = document.getElementById("btnRepairAllRuntimes");
+  if (repBtn) {
+    const missCount = (ov.missing_base_ids || []).length;
+    if (missCount > 0) {
+      repBtn.textContent = `⬇ 一键补齐缺失运行库 (${missCount})`;
+      repBtn.className = "btn-primary";
+    } else {
+      repBtn.textContent = "✓ 基础运行库已齐全（点击校验补齐）";
+      repBtn.className = "btn-safe";
+    }
+  }
+
+  // 2. Update DLSS 5 prerequisite status strip in Graphics -> DLSS 5 tab
+  const pills = document.getElementById("dlss5PrereqPills");
+  const d = ov.dlss5;
+  if (pills && d) {
+    const arr = [];
+    arr.push(
+      d.has_dlss5_nr_dll
+        ? `<span class="tag tag-ok">✓ nvngx_dlssnr.dll (${d.dlss5_nr_size_mb} MB)</span>`
+        : `<span class="tag tag-bad">✗ 缺失 nvngx_dlssnr.dll</span>`
+    );
+    arr.push(
+      d.has_dlss_base_dll
+        ? `<span class="tag tag-ok">✓ DLSS 基础库就绪</span>`
+        : `<span class="tag tag-bad">✗ 缺失 nvngx_dlss.dll</span>`
+    );
+    arr.push(
+      d.active_engine_supports_dlss5
+        ? `<span class="tag tag-ok">✓ 当前启动项支持 DLSS 5</span>`
+        : `<span class="tag tag-warn">! 仅 VODKA 启动项支持 DLSS 5</span>`
+    );
+    if (d.driver_version) {
+      const drvCls = d.driver_meets_610_88 === false ? "tag-warn" : "tag-ok";
+      arr.push(`<span class="tag ${drvCls}">驱动 ${escHtml(d.driver_version)}${d.driver_meets_610_88 === false ? "（建议 ≥610.88）" : ""}</span>`);
+    }
+    pills.innerHTML = arr.join("");
+
+    const deployBtn = document.getElementById("btnDeployDlss5Online");
+    if (deployBtn && !appState.deployingRuntime) {
+      deployBtn.textContent = d.has_dlss5_nr_dll && d.has_dlss_base_dll
+        ? "✓ 前置已就绪（重新校验 / 补齐）"
+        : "⬇ 一键下载并部署 DLSS 5 前置";
+      deployBtn.className = d.has_dlss5_nr_dll && d.has_dlss_base_dll ? "btn-safe btn-sm" : "btn-primary btn-sm";
+    }
+
+    const swBtn = document.getElementById("btnSwitchVodkaForDlss5");
+    if (swBtn) {
+      swBtn.classList.toggle("hidden", !d.is_nvidia_gpu || d.active_engine_supports_dlss5);
+    }
+  }
+}
+
+async function refreshRuntimeOverview() {
+  try {
+    const ov = await invoke("get_runtime_overview");
+    renderRuntimeOverview(ov);
+  } catch (_) {}
+}
+
+window.runDeployRuntime = async (target = "all_missing", btnEl = null) => {
+  if (appState.deployingRuntime) {
+    toast("正在执行运行库部署，请等待当前任务完成...", true);
+    return;
+  }
+  appState.deployingRuntime = true;
+  const oldTxt = btnEl ? btnEl.textContent : "";
+  if (btnEl) {
+    btnEl.disabled = true;
+    btnEl.textContent = "⏳ 正在补齐部署...";
+  }
+  renderRuntimeProgress({
+    target,
+    phase: "scan",
+    percent: 4,
+    detail: "正在扫描本机已有文件与镜像源...",
+  });
+  try {
+    const r = await invoke("deploy_runtime", { target });
+    if (r.state) renderState(r.state);
+    if (r.overview) renderRuntimeOverview(r.overview);
+    if (r.report) renderHealthReport(r.report);
+    toast(r.message);
+  } catch (e) {
+    toast(e.message, true);
+    document.getElementById("runtimeDeployProgress")?.classList.add("hidden");
+    document.getElementById("dlss5ProgressWrap")?.classList.add("hidden");
+  } finally {
+    appState.deployingRuntime = false;
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = oldTxt;
+    }
+    refreshRuntimeOverview();
+  }
+};
+
+window.runImportRuntimeLocal = async (target = "all", btnEl = null) => {
+  if (appState.deployingRuntime) {
+    toast("正在执行运行库部署，请稍候...", true);
+    return;
+  }
+  try {
+    const title = target === "dlss5"
+      ? "选择 nvngx_dlssnr.dll 或包含 DLSS 5 的 .zip 压缩包"
+      : "选择运行库 .zip 压缩包（支持完整发布包/RuntimePack）或 .dll 文件";
+    const picked = await invoke("pick_runtime_file", { title });
+    if (!picked || !picked.path) return;
+    appState.deployingRuntime = true;
+    const oldTxt = btnEl ? btnEl.textContent : "";
+    if (btnEl) {
+      btnEl.disabled = true;
+      btnEl.textContent = "⏳ 校验导入中...";
+    }
+    const r = await invoke("import_runtime_local", { path: picked.path, target });
+    if (r.state) renderState(r.state);
+    if (r.overview) renderRuntimeOverview(r.overview);
+    if (r.report) renderHealthReport(r.report);
+    toast(r.message);
+    if (btnEl) {
+      btnEl.disabled = false;
+      btnEl.textContent = oldTxt;
+    }
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    appState.deployingRuntime = false;
+    refreshRuntimeOverview();
+  }
+};
+
+function renderHealthReport(rep) {
+  if (!rep) return;
+  if (rep.gpu) renderGpu(rep.gpu);
+  document.getElementById("healthGrid").innerHTML = (rep.items || []).map((it) => {
+    const dot = it.status === "ok" ? "dot-green" : it.status === "warn" ? "dot-gold" : "dot-red";
+    let act = "";
+    if (it.action === "set_ultimate_power") {
+      act = `<button class="btn-primary btn-sm" onclick="fixUltimatePower()">切换卓越性能</button>`;
+    } else if (it.action === "disable_gamedvr") {
+      act = `<button class="btn-safe btn-sm" onclick="fixDisableGameDvr()">一键关闭录制</button>`;
+    } else if (it.action === "fix_nv_shader_heap") {
+      const curMb = Number(it.meta_value || 512);
+      const opts = [
+        { mb: 512, label: "512M 默认" },
+        { mb: 1024, label: "1024M (8G稳)" },
+        { mb: 2048, label: "2048M 推荐" },
+      ];
+      act = `<div class="btn-row" style="gap:6px">` + opts.map((o) => {
+        const active = curMb === o.mb;
+        const cls = active ? "btn-safe btn-sm" : (o.mb === 2048 && curMb < 1024 ? "btn-primary btn-sm" : "btn-ghost btn-sm");
+        return `<button class="${cls}" onclick="fixNvShaderHeap(${o.mb})">${active ? "✓ " : ""}${o.label}</button>`;
+      }).join("") + `</div>`;
+    } else if (it.action === "deploy_dlss5") {
+      const ready = it.meta_value === "ready";
+      act = `<div class="btn-row" style="gap:6px">
+        <button class="${ready ? "btn-safe" : "btn-primary"} btn-sm" onclick="runDeployRuntime('dlss5', this)">${ready ? "重新校验" : "一键下载部署"}</button>
+        <button class="btn-ghost btn-sm" onclick="runImportRuntimeLocal('dlss5', this)">导入本地</button>
+      </div>`;
+    } else if (it.action && it.action.startsWith("repair_runtime:")) {
+      const comp = it.action.slice("repair_runtime:".length);
+      act = `<button class="btn-primary btn-sm" onclick="runDeployRuntime('${escHtml(comp)}', this)">一键补齐</button>`;
+    }
+    return `<div class="health-card">
+      <div class="health-top"><div class="health-name"><span class="dot ${dot}"></span>${escHtml(it.name)}</div>${act}</div>
+      <div class="health-detail">${escHtml(it.detail)}</div>
+    </div>`;
+  }).join("");
+}
+
 async function refreshHealth() {
   try {
     const rep = await invoke("run_health");
-    if (rep.gpu) renderGpu(rep.gpu);
-    document.getElementById("healthGrid").innerHTML = (rep.items || []).map((it) => {
-      const dot = it.status === "ok" ? "dot-green" : it.status === "warn" ? "dot-gold" : "dot-red";
-      const act = it.action === "set_ultimate_power"
-        ? `<button class="btn-primary btn-sm" onclick="fixUltimatePower()">切换卓越性能</button>`
-        : "";
-      return `<div class="health-card">
-        <div class="health-top"><div class="health-name"><span class="dot ${dot}"></span>${escHtml(it.name)}</div>${act}</div>
-        <div class="health-detail">${escHtml(it.detail)}</div>
-      </div>`;
-    }).join("");
+    renderHealthReport(rep);
+    refreshRuntimeOverview();
+    try {
+      const sum = await invoke("get_session_history");
+      renderSessionSummary(sum);
+    } catch (_) {}
   } catch (e) { toast(e.message, true); }
 }
 
 window.fixUltimatePower = async () => {
   try { const r = await invoke("set_ultimate_power"); refreshHealth(); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.fixDisableGameDvr = async () => {
+  try { const r = await invoke("disable_gamedvr"); refreshHealth(); toast(r.message); }
+  catch (e) { toast(e.message, true); }
+};
+window.fixNvShaderHeap = async (mb = 2048) => {
+  toast(mb === 512
+    ? "正在请求管理员权限还原 NVIDIA 着色器堆为默认 512 MiB，请在弹窗中点击「是」..."
+    : `正在请求管理员权限将 NVIDIA 着色器堆设为 ${mb} MiB，请在弹窗中点击「是」...`);
+  try { const r = await invoke("fix_nv_shader_heap", { mb }); refreshHealth(); toast(r.message); }
   catch (e) { toast(e.message, true); }
 };
 
@@ -1866,6 +2241,88 @@ async function bootApp() {
   document.getElementById("btnOpenReleasePage").addEventListener("click", () => invoke("open_url", { url: appState.updateInfo?.release_url || "https://github.com/Seve11en/ChineseCanFly/releases" }));
   document.getElementById("btnUpdateDismiss").addEventListener("click", () => document.getElementById("updateBanner").classList.add("hidden"));
 
+  // P0 Four-Piece Suite Listeners
+  document.getElementById("btnRetryNoMods")?.addEventListener("click", async () => {
+    try {
+      const sid = appState.sessionSummary?.pending_mod_crash?.session_id || "";
+      const r = await invoke("launch_without_mods", { session_id: sid });
+      appState.running = true;
+      renderRunButtons();
+      document.getElementById("modCrashBanner")?.classList.add("hidden");
+      if (r.overview) renderSavesMods(r.overview);
+      toast(`${r.message}，正在以无 MOD 安全模式重启游戏 (PID ${r.pid})`);
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnModCrashDismiss")?.addEventListener("click", async () => {
+    const sid = appState.sessionSummary?.pending_mod_crash?.session_id || "";
+    document.getElementById("modCrashBanner")?.classList.add("hidden");
+    if (sid) await invoke("dismiss_mod_crash", { session_id: sid }).catch(() => {});
+  });
+  document.getElementById("btnQuickWarmup")?.addEventListener("click", async () => {
+    try {
+      const r = await invoke("prepare_shaders", { mode: "full" });
+      appState.running = true;
+      renderRunButtons();
+      switchTab("health");
+      appendTerminal(`[中国人能飞 2.0] 新内核全核满速着色器预热已启动 (PID ${r.pid})...`);
+      toast("已启动全核满速着色器预热！");
+    } catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnWarmupDismiss")?.addEventListener("click", () => {
+    document.getElementById("warmupBanner")?.classList.add("hidden");
+  });
+  document.getElementById("btnSessionViewHistory")?.addEventListener("click", () => {
+    switchTab("health");
+    document.getElementById("sessionHistoryCard")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  });
+  document.getElementById("btnSuspendAllMods")?.addEventListener("click", async () => {
+    try { const r = await invoke("suspend_all_mods"); renderSavesMods(r.overview); toast(r.message); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnRestoreAllMods")?.addEventListener("click", async () => {
+    try { const r = await invoke("restore_suspended_mods"); renderSavesMods(r.overview); toast(r.message); }
+    catch (e) { toast(e.message, true); }
+  });
+  document.getElementById("btnInstallCustomMod")?.addEventListener("click", async () => {
+    const inp = document.getElementById("inpCustomModRepo");
+    const repo = (inp?.value || "").trim();
+    if (!repo) return toast("请输入 GitHub 仓库名（如 owner/repo）", true);
+    const btn = document.getElementById("btnInstallCustomMod");
+    btn.disabled = true; btn.textContent = "校验安装中...";
+    try {
+      const r = await invoke("install_community_mod", { repo });
+      renderSavesMods(r.overview);
+      inp.value = "";
+      toast(r.message);
+    } catch (e) {
+      toast(e.message, true);
+    } finally {
+      btn.disabled = false; btn.textContent = "安全安装";
+    }
+  });
+
+  // Runtime & DLSS 5 One-Click Deploy Listeners
+  document.getElementById("btnRepairAllRuntimes")?.addEventListener("click", (e) => {
+    runDeployRuntime("all_missing", e.currentTarget);
+  });
+  document.getElementById("btnImportRuntimeZip")?.addEventListener("click", (e) => {
+    runImportRuntimeLocal("all", e.currentTarget);
+  });
+  document.getElementById("btnDeployDlss5Online")?.addEventListener("click", (e) => {
+    runDeployRuntime("dlss5", e.currentTarget);
+  });
+  document.getElementById("btnImportDlss5Local")?.addEventListener("click", (e) => {
+    runImportRuntimeLocal("dlss5", e.currentTarget);
+  });
+  document.getElementById("btnSwitchVodkaForDlss5")?.addEventListener("click", async () => {
+    try {
+      const r = await invoke("select_engine", { engine_id: "vodka" });
+      if (r.state) renderState(r.state);
+      if (r.engines) renderEngines(r.engines);
+      toast("已切换至 VODKA 启动项，现在可完整体验 DLSS 5 神经渲染！");
+    } catch (e) { toast(e.message, true); }
+  });
+
   // Initial Bootstrap
   try {
     const boot = await invoke("get_bootstrap");
@@ -1874,6 +2331,8 @@ async function bootApp() {
     renderState(boot.state);
     renderEngines(boot.engines);
     renderGpu(boot.gpu);
+    if (boot.session_summary) renderSessionSummary(boot.session_summary);
+    if (boot.warmup_needed) document.getElementById("warmupBanner")?.classList.remove("hidden");
     refreshHealth();
     refreshFeedbackAccount();
     checkForUpdate(false);

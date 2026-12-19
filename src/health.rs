@@ -1,13 +1,281 @@
 use crate::hardware::HardwareProfile;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use winreg::enums::*;
 use winreg::RegKey;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[repr(C)]
+struct MemoryStatusEx {
+    dw_length: u32,
+    dw_memory_load: u32,
+    ull_total_phys: u64,
+    ull_avail_phys: u64,
+    ull_total_page_file: u64,
+    ull_avail_page_file: u64,
+    ull_total_virtual: u64,
+    ull_avail_virtual: u64,
+    ull_avail_extended_virtual: u64,
+}
+
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GlobalMemoryStatusEx(lp_buffer: *mut MemoryStatusEx) -> i32;
+}
+
+fn query_memory_and_pagefile_gb() -> Option<(f64, f64, f64)> {
+    let mut ms = MemoryStatusEx {
+        dw_length: std::mem::size_of::<MemoryStatusEx>() as u32,
+        dw_memory_load: 0,
+        ull_total_phys: 0,
+        ull_avail_phys: 0,
+        ull_total_page_file: 0,
+        ull_avail_page_file: 0,
+        ull_total_virtual: 0,
+        ull_avail_virtual: 0,
+        ull_avail_extended_virtual: 0,
+    };
+    let ok = unsafe { GlobalMemoryStatusEx(&mut ms) };
+    if ok == 0 {
+        return None;
+    }
+    let phys_gb = ms.ull_total_phys as f64 / 1_073_741_824.0;
+    let commit_gb = ms.ull_total_page_file as f64 / 1_073_741_824.0;
+    let pagefile_gb = (commit_gb - phys_gb).max(0.0);
+    Some((phys_gb, commit_gb, pagefile_gb))
+}
+
+/// Returns `(app_capture_enabled, game_dvr_enabled)` from HKCU.
+pub fn query_game_dvr_enabled() -> bool {
+    let app_cap = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR")
+        .ok()
+        .and_then(|k| k.get_value::<u32, _>("AppCaptureEnabled").ok())
+        .unwrap_or(0);
+    let dvr_on = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey(r"System\GameConfigStore")
+        .ok()
+        .and_then(|k| k.get_value::<u32, _>("GameDVR_Enabled").ok())
+        .unwrap_or(0);
+    app_cap != 0 || dvr_on != 0
+}
+
+/// Safely disables Xbox Game Bar background recording (`AppCaptureEnabled=0`, `GameDVR_Enabled=0`).
+pub fn disable_game_dvr() -> Result<String, String> {
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    if let Ok((k1, _)) = hkcu.create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR") {
+        let _ = k1.set_value("AppCaptureEnabled", &0u32);
+    }
+    if let Ok((k2, _)) = hkcu.create_subkey(r"System\GameConfigStore") {
+        let _ = k2.set_value("GameDVR_Enabled", &0u32);
+    }
+    Ok("已关闭 Xbox Game Bar 后台录制（GameDVR），有效减少游戏微卡顿与 1% Low 波动".into())
+}
+
+/// Locate a bundled CCF / LARP / VODKA kernel executable that supports the `nv-profile` subcommand.
+fn find_nv_profile_kernel_exe(root: &Path) -> Option<PathBuf> {
+    for eid in [
+        crate::engines::ENGINE_CCF_ZEN,
+        crate::engines::ENGINE_LARP,
+        crate::engines::ENGINE_VODKA,
+    ] {
+        let installed = crate::engines::list_installed_versions(root, eid, "");
+        if let Some(first) = installed.first() {
+            let p = PathBuf::from(&first.exe_path);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    for name in ["ccf-kernel-2.0.exe", "vodka.exe", "larp.exe"] {
+        let p = root.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// Parse `<kernel> nv-profile` stdout+stderr for `shader heap <N> MiB`.
+/// Returns `Some(mb)` if a custom DRS shader heap size is reported, else `None` (driver default 512 MiB).
+pub fn parse_nv_shader_heap_mb(output: &str) -> Option<u32> {
+    let low = output.to_ascii_lowercase();
+    let needle = "shader heap";
+    let mut best: Option<u32> = None;
+    let mut rest = low.as_str();
+    while let Some(pos) = rest.find(needle) {
+        let after = &rest[pos + needle.len()..];
+        let trimmed = after.trim_start_matches(|c: char| !c.is_ascii_digit());
+        let digits: String = trimmed.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if let Ok(mb) = digits.parse::<u32>() {
+            if (64..=16384).contains(&mb) {
+                best = Some(best.map_or(mb, |prev| prev.max(mb)));
+            }
+        }
+        rest = after;
+    }
+    best
+}
+
+/// Query current NVIDIA DRS shader heap size (`0x001ABC0F`) for `ccf-kernel-2.0.exe` without admin rights.
+pub fn query_nv_shader_heap_mb(root: &Path) -> Option<u32> {
+    let exe = find_nv_profile_kernel_exe(root)?;
+    let out = Command::new(&exe)
+        .args(["nv-profile", "--exe", "ccf-kernel-2.0.exe"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let combined = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    parse_nv_shader_heap_mb(&combined)
+}
+
+/// 1-click UAC-elevated NVIDIA DRS shader heap setter covering all 3 engines:
+/// - `512`  -> removes custom profile (`nv-profile --remove`), restoring driver default 512 MiB
+/// - `1024` / `2048` -> sets `0x001ABC0F` to 1024 or 2048 MiB for all bundled engine EXEs
+pub fn set_nv_shader_heap(root: &Path, target_mb: u32) -> Result<String, String> {
+    if !matches!(target_mb, 512 | 1024 | 2048) {
+        return Err(format!(
+            "不支持的着色器堆容量 {target_mb} MiB（仅支持 512 默认 / 1024 / 2048 MiB）"
+        ));
+    }
+    let exe = find_nv_profile_kernel_exe(root)
+        .ok_or_else(|| "未找到支持 nv-profile 的内核程序，请先确认 engines 目录下已安装内核".to_string())?;
+    let exe_escaped = exe.to_string_lossy().replace('\'', "''");
+    let arg_list = if target_mb == 512 {
+        "'nv-profile','--remove'".to_string()
+    } else {
+        format!(
+            "'nv-profile','--mb','{target_mb}','--exe','ccf-kernel-2.0.exe','--exe','ccf-kernel-2.0-znver5-pgo.exe','--exe','ccf-kernel-2.0-znver4-pgo.exe','--exe','vodka.exe','--exe','larp.exe'"
+        )
+    };
+    let script = format!(
+        "$p = Start-Process -FilePath '{exe_escaped}' -Verb RunAs -Wait -PassThru -ArgumentList {arg_list}; if ($null -eq $p) {{ exit 1 }}; exit $p.ExitCode"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("拉起管理员进程失败: {e}"))?;
+
+    let after_mb = query_nv_shader_heap_mb(root);
+    if target_mb == 512 {
+        if after_mb.is_none() || out.status.success() {
+            return Ok("已还原为 NVIDIA 驱动默认 512 MiB 着色器堆（重启游戏生效）".into());
+        }
+    } else if let Some(mb) = after_mb {
+        if mb == target_mb {
+            return Ok(format!(
+                "已将 NVIDIA 驱动着色器堆设置为 {mb} MiB（覆盖自研 Zen 4/5、VODKA 与 LARP 全部内核），重启游戏即刻生效！"
+            ));
+        }
+    }
+    if out.status.success() {
+        Ok(format!(
+            "已执行 NVIDIA 着色器堆 {target_mb} MiB 设置命令（重启游戏后生效）"
+        ))
+    } else {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        if stderr.to_ascii_lowercase().contains("cancel") || stderr.contains("取消") {
+            Err("已取消管理员权限授权（UAC），未修改 NVIDIA 着色器堆设置".into())
+        } else {
+            Err(format!(
+                "设置未完成（请允许 UAC 管理员弹窗并确认已安装官方 NVIDIA 驱动）{}",
+                if stderr.is_empty() { String::new() } else { format!("：{stderr}") }
+            ))
+        }
+    }
+}
+
+/// Queries physical CPU core count via WMI (cached once per process).
+fn query_physical_cores() -> Option<u32> {
+    static CORES: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *CORES.get_or_init(|| {
+        let out = Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-Command",
+                "(Get-CimInstance Win32_Processor | Measure-Object -Property NumberOfCores -Sum).Sum",
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&out.stdout).trim().parse::<u32>().ok()
+    })
+}
+
+/// Detects whether `game_dir` resides on SSD/NVMe or mechanical HDD.
+fn query_disk_media_type(game_dir: &Path) -> Option<(String, String)> {
+    let s = game_dir.to_string_lossy();
+    let drive = s.chars().next()?.to_ascii_uppercase();
+    if !drive.is_ascii_alphabetic() {
+        return None;
+    }
+    let script = format!(
+        "$p = Get-Partition -DriveLetter '{drive}' -ErrorAction SilentlyContinue; if ($p) {{ $d = Get-PhysicalDisk | Where-Object {{ $_.DeviceId -eq $p.DiskNumber }} | Select-Object -First 1; if ($d) {{ \"$($d.MediaType)|$($d.BusType)\" }} }}"
+    );
+    let out = Command::new("powershell")
+        .args(["-NoProfile", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let txt = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if txt.is_empty() {
+        return None;
+    }
+    let mut parts = txt.split('|');
+    let media = parts.next().unwrap_or("").trim().to_string();
+    let bus = parts.next().unwrap_or("").trim().to_string();
+    Some((format!("{drive}:"), format!("{media}{}", if bus.is_empty() { String::new() } else { format!(" ({bus})") })))
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct WarmedState {
+    #[serde(default)]
+    warmed_sha: BTreeMap<String, String>,
+}
+
+fn warmed_state_path(root: &Path) -> PathBuf {
+    root.join("engine-warmed-sha.json")
+}
+
+pub fn mark_engine_warmed(root: &Path, engine_id: &str, exe_sha256: &str) {
+    if exe_sha256.is_empty() {
+        return;
+    }
+    let p = warmed_state_path(root);
+    let mut st: WarmedState = fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    st.warmed_sha.insert(engine_id.to_string(), exe_sha256.to_string());
+    if let Ok(text) = serde_json::to_string_pretty(&st) {
+        let _ = fs::write(&p, text);
+    }
+}
+
+pub fn engine_needs_shader_warmup(root: &Path, engine_id: &str, exe_sha256: &str) -> bool {
+    if exe_sha256.is_empty() {
+        return false;
+    }
+    let p = warmed_state_path(root);
+    let st: WarmedState = fs::read_to_string(&p)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    match st.warmed_sha.get(engine_id) {
+        Some(prev) => !prev.eq_ignore_ascii_case(exe_sha256),
+        None => false, // Only prompt on actual kernel version change after first baseline run/warmup
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthCheckItem {
@@ -16,6 +284,8 @@ pub struct HealthCheckItem {
     pub status: String, // "ok" | "warn" | "bad"
     pub detail: String,
     pub action: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub meta_value: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -198,12 +468,17 @@ fn dir_size_bytes(dir: &Path) -> u64 {
 }
 
 pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> HealthReport {
+    run_health_check_ex(root, cache_dir, Path::new(""), hw)
+}
+
+pub fn run_health_check_ex(root: &Path, cache_dir: &Path, game_dir: &Path, hw: &HardwareProfile) -> HealthReport {
     let exe = root.join("vodka.exe");
     let p_dir = cache_dir.join("pipelines");
     let s_dir = cache_dir.join("shaders");
     let d_dir = cache_dir.join("dstorage");
 
-    let ((build_id, build_label), gpu, (power_plan, is_ultimate_power), p_bytes, s_bytes, d_bytes) =
+    let is_nvidia = hw.gpu_vendor == "nvidia";
+    let ((build_id, build_label), gpu, (power_plan, is_ultimate_power), p_bytes, s_bytes, d_bytes, phys_cores, disk_info, nv_heap_mb) =
         std::thread::scope(|s| {
             let h_id = s.spawn(|| read_vodka_build_id(&exe));
             let h_gpu = s.spawn(|| query_gpu_live(Some(hw)));
@@ -211,6 +486,9 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
             let h_p = s.spawn(|| dir_size_bytes(&p_dir));
             let h_s = s.spawn(|| dir_size_bytes(&s_dir));
             let h_d = s.spawn(|| dir_size_bytes(&d_dir));
+            let h_c = s.spawn(query_physical_cores);
+            let h_dk = s.spawn(|| query_disk_media_type(game_dir));
+            let h_nv = s.spawn(|| if is_nvidia { query_nv_shader_heap_mb(root) } else { None });
             (
                 h_id.join().unwrap_or_default(),
                 h_gpu.join().unwrap_or(None),
@@ -218,33 +496,57 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
                 h_p.join().unwrap_or(0),
                 h_s.join().unwrap_or(0),
                 h_d.join().unwrap_or(0),
+                h_c.join().unwrap_or(None),
+                h_dk.join().unwrap_or(None),
+                h_nv.join().unwrap_or(None),
             )
         });
 
     let mut items = Vec::new();
 
-    // 1. Core binary
+    // 1. Core binary (supports 2.0 versioned engines under engines/<id>/<ver>/ as well as root vodka.exe)
+    let installed_ccf = crate::engines::list_installed_versions(root, crate::engines::ENGINE_CCF_ZEN, "");
+    let installed_vodka = crate::engines::list_installed_versions(root, crate::engines::ENGINE_VODKA, "");
+    let installed_larp = crate::engines::list_installed_versions(root, crate::engines::ENGINE_LARP, "");
+    let total_engines = installed_ccf.len() + installed_vodka.len() + installed_larp.len();
+    let core_ok = exe.is_file() || total_engines > 0;
     items.push(HealthCheckItem {
         id: "core".into(),
-        name: "核心运行器 (vodka.exe)".into(),
-        status: if exe.is_file() { "ok" } else { "bad" }.into(),
-        detail: if exe.is_file() {
+        name: "多引擎核心内核 (CCF 2.0 / VODKA / LARP)".into(),
+        status: if core_ok { "ok" } else { "bad" }.into(),
+        detail: if total_engines > 0 {
+            format!(
+                "已就绪：自研 Zen 4/5 ({}) · VODKA ({}) · LARP ({})",
+                installed_ccf.len(),
+                installed_vodka.len(),
+                installed_larp.len()
+            )
+        } else if exe.is_file() {
             format!("{build_label} · 标识 ({build_id})")
         } else {
-            "未检测到核心运行器 (vodka.exe)".into()
+            "未检测到可用内核，请切至「引擎管理」点击一键升级或导入内核".into()
         },
         action: None,
+        meta_value: None,
     });
 
-    // 2. shader-replace
-    let sr_dir = root.join("shader-replace");
-    let sr_count = fs::read_dir(&sr_dir).map(|r| r.count()).unwrap_or(0);
+    // 2. shader-replace (checks both engines/vodka/<ver>/shader-replace and root/shader-replace)
+    let sr_count = crate::runtime_deploy::count_shader_replace_files(root);
     items.push(HealthCheckItem {
         id: "shaders".into(),
-        name: "替换着色器包 (shader-replace)".into(),
-        status: if sr_count >= 180 { "ok" } else if sr_count > 0 { "warn" } else { "bad" }.into(),
-        detail: format!("已就绪 {sr_count} 个精简着色器文件"),
-        action: None,
+        name: "替换着色器包 (VODKA v0.7.7 shader-replace)".into(),
+        status: if sr_count >= 170 { "ok" } else if sr_count > 0 { "warn" } else { "bad" }.into(),
+        detail: if sr_count >= 170 {
+            format!("已就绪 {sr_count} 个精简着色器文件（离线内置）")
+        } else {
+            format!("当前仅检测到 {sr_count} 个，点击右侧可离线秒速补齐 183 个官方着色器")
+        },
+        action: if sr_count >= 170 {
+            None
+        } else {
+            Some("repair_runtime:shader_replace".into())
+        },
+        meta_value: None,
     });
 
     // 3. D3D12 Agility SDK
@@ -254,11 +556,12 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         name: "图形接口运行库 (D3D12Core.dll)".into(),
         status: if d3d.is_file() { "ok" } else { "bad" }.into(),
         detail: if d3d.is_file() {
-            format!("图形核心库已就绪（{:.1} 兆）", d3d.metadata().map(|m| m.len() as f64 / 1e6).unwrap_or(0.0))
+            format!("图形核心库已就绪（{:.1} MB）", d3d.metadata().map(|m| m.len() as f64 / 1e6).unwrap_or(0.0))
         } else {
-            "缺失图形接口核心库 (D3D12Core.dll)".into()
+            "缺失图形接口核心库 (D3D12Core.dll)，点击右侧一键补齐".into()
         },
-        action: None,
+        action: if d3d.is_file() { None } else { Some("repair_runtime:d3d12".into()) },
+        meta_value: None,
     });
 
     if hw.is_amd_edition || hw.gpu_vendor == "amd" {
@@ -266,17 +569,19 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         let fsr_loader = root.join("fsr").join("amd_fidelityfx_loader_dx12.dll").is_file();
         let fsr_up = root.join("fsr").join("amd_fidelityfx_upscaler_dx12.dll").is_file();
         let fsr_fg = root.join("fsr").join("amd_fidelityfx_framegeneration_dx12.dll").is_file();
+        let fsr_all = fsr_loader && fsr_up && fsr_fg;
         items.push(HealthCheckItem {
             id: "fsr_amd".into(),
             name: "AMD 专属超分与倍帧组件 (FSR 3.1 / FSR 4)".into(),
-            status: if fsr_loader && fsr_up && fsr_fg { "ok" } else { "bad" }.into(),
+            status: if fsr_all { "ok" } else { "bad" }.into(),
             detail: format!(
                 "加载器：{} · 超分：{} · 双倍帧生成：{}",
                 if fsr_loader { "就绪" } else { "缺失" },
                 if fsr_up { "就绪" } else { "缺失" },
                 if fsr_fg { "就绪" } else { "缺失" }
             ),
-            action: None,
+            action: if fsr_all { None } else { Some("repair_runtime:fsr".into()) },
+            meta_value: None,
         });
 
         // 5. Intel XeSS 2 fallback / dual FG
@@ -291,7 +596,8 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
                 if xess_up { "就绪" } else { "未装" },
                 if xess_fg { "就绪" } else { "未装" }
             ),
-            action: None,
+            action: if xess_up && xess_fg { None } else { Some("repair_runtime:xess".into()) },
+            meta_value: None,
         });
 
         // 6. SDL3 & Clean AMD isolation
@@ -304,7 +610,8 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
                 "手柄接口：{} · 已自动隔离 N 卡 DLSS / Streamline 防止 DXGI 冲突",
                 if sdl_ok { "就绪" } else { "缺失" }
             ),
-            action: None,
+            action: if sdl_ok { None } else { Some("repair_runtime:sdl3".into()) },
+            meta_value: None,
         });
     } else {
         // 4. DLSS & Latewarp
@@ -321,7 +628,8 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
                 if dlss_rr { "已安装" } else { "未装" },
                 if dlss_lw { "已安装" } else { "未装" }
             ),
-            action: None,
+            action: if dlss_sr && dlss_rr && dlss_lw { None } else { Some("repair_runtime:dlss".into()) },
+            meta_value: None,
         });
 
         // 5. Streamline DLSS Frame Generation
@@ -334,9 +642,10 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
             detail: if sl_ok {
                 "硬件倍帧与低延迟接口完整就绪".into()
             } else {
-                "缺少硬件帧生成运行库，无法开启硬件倍帧".into()
+                "缺少硬件帧生成运行库，无法开启硬件倍帧（点击右侧一键补齐）".into()
             },
-            action: None,
+            action: if sl_ok { None } else { Some("repair_runtime:streamline".into()) },
+            meta_value: None,
         });
 
         // 6. FSR / XeSS / SDL3
@@ -346,14 +655,19 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         items.push(HealthCheckItem {
             id: "extras".into(),
             name: "通用超分与手柄驱动 (FSR / XeSS / SDL3)".into(),
-            status: if sdl_ok { "ok" } else { "warn" }.into(),
+            status: if sdl_ok && fsr_ok && xess_ok { "ok" } else { "warn" }.into(),
             detail: format!(
                 "通用超分：{} · 英特尔超分：{} · 手柄接口：{}",
                 if fsr_ok { "就绪" } else { "未装" },
                 if xess_ok { "就绪" } else { "未装" },
                 if sdl_ok { "就绪" } else { "缺失" }
             ),
-            action: None,
+            action: if sdl_ok && fsr_ok && xess_ok {
+                None
+            } else {
+                Some("repair_runtime:all_missing".into())
+            },
+            meta_value: None,
         });
     }
 
@@ -368,6 +682,7 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         } else {
             Some("set_ultimate_power".into())
         },
+        meta_value: None,
     });
 
     // 8. HAGS Hardware GPU Scheduling
@@ -386,6 +701,7 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
             format!("未开启（当前值 {hags}），开启硬件帧生成需要此项")
         },
         action: None,
+        meta_value: None,
     });
 
     // 9. Cache size (computed in parallel above)
@@ -399,7 +715,150 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         status: if cache_total_gb > 5.0 { "ok" } else { "warn" }.into(),
         detail: format!("总计 {cache_total_gb:.2} (GB)（管线 {p_gb:.1} · 着色器 {s_gb:.1} · 直读流 {d_gb:.1}）"),
         action: None,
+        meta_value: None,
     });
+
+    // 10. X3D / Ryzen SMT check (Optimize PC)
+    if let Some(cores) = phys_cores {
+        let smt_off = cores >= 6 && hw.cpu_threads <= cores;
+        let is_amd = hw.cpu_name.to_ascii_uppercase().contains("RYZEN")
+            || hw.cpu_arch == "x3d"
+            || hw.cpu_arch == "zen5"
+            || hw.cpu_arch == "zen4";
+        if is_amd {
+            items.push(HealthCheckItem {
+                id: "x3d_smt".into(),
+                name: "X3D / Ryzen 超线程 (SMT) 体检".into(),
+                status: if smt_off { "warn" } else { "ok" }.into(),
+                detail: if smt_off {
+                    format!(
+                        "检测到 {cores} 核 / {} 线程（BIOS 已关闭 SMT），多录制线程易争抢造成微卡顿，强烈建议在 BIOS 开启 SMT",
+                        hw.cpu_threads
+                    )
+                } else {
+                    format!("{cores} 物理核心 / {} 逻辑线程 · SMT 已开启，完整发挥 3D V-Cache 多线程录制", hw.cpu_threads)
+                },
+                action: None,
+                meta_value: None,
+            });
+        }
+    }
+
+    // 11. Xbox Game Bar / GameDVR background recording check (1-click disable)
+    let dvr_on = query_game_dvr_enabled();
+    items.push(HealthCheckItem {
+        id: "gamedvr".into(),
+        name: "Xbox Game Bar 后台录制 (GameDVR)".into(),
+        status: if dvr_on { "warn" } else { "ok" }.into(),
+        detail: if dvr_on {
+            "后台游戏录制处于开启状态，会持续占用显卡编码器与内存带宽并引发 1% Low 波动".into()
+        } else {
+            "已关闭后台录制，零额外合成器延迟".into()
+        },
+        action: if dvr_on { Some("disable_gamedvr".into()) } else { None },
+        meta_value: None,
+    });
+
+    // 12. Game drive media type (NVMe/SSD vs mechanical HDD)
+    if let Some((drive, desc)) = disk_info {
+        let is_hdd = desc.to_ascii_uppercase().contains("HDD");
+        items.push(HealthCheckItem {
+            id: "game_disk".into(),
+            name: format!("游戏盘存储介质 ({drive})"),
+            status: if is_hdd { "bad" } else { "ok" }.into(),
+            detail: if is_hdd {
+                format!("检测到机械硬盘 {desc}：GTA6 开放世界高带宽流式加载将严重卡顿，请移至 NVMe SSD")
+            } else {
+                format!("高速固态存储 {desc}，满足开放世界 DirectStorage 高速流式加载")
+            },
+            action: None,
+            meta_value: None,
+        });
+    }
+
+    // 13. RAM + Windows Pagefile commit capacity
+    if let Some((phys_gb, commit_gb, pf_gb)) = query_memory_and_pagefile_gb() {
+        let low_pf = commit_gb < 40.0 || pf_gb < 10.0;
+        items.push(HealthCheckItem {
+            id: "pagefile".into(),
+            name: "系统内存与虚拟内存页面文件".into(),
+            status: if low_pf { "warn" } else { "ok" }.into(),
+            detail: if low_pf {
+                format!("物理内存 {phys_gb:.0} GB + 页面文件 {pf_gb:.1} GB（总提交上限 {commit_gb:.0} GB 偏紧，建议页面文件设 ≥ 16 GB 防大场景闪退）")
+            } else {
+                format!("物理内存 {phys_gb:.0} GB + 页面文件 {pf_gb:.1} GB（总提交上限 {commit_gb:.0} GB 充裕）")
+            },
+            action: None,
+            meta_value: None,
+        });
+    }
+
+    // 14. RTX 40 / 50 series dedicated Wave32 & MFG guard
+    let gpu_up = hw.gpu_name.to_ascii_uppercase();
+    if gpu_up.contains("RTX 50") || gpu_up.contains("RTX 40") {
+        let is_50 = gpu_up.contains("RTX 50");
+        let drv = gpu.as_ref().map(|g| g.driver.as_str()).unwrap_or("未知");
+        items.push(HealthCheckItem {
+            id: "rtx_4050_guard".into(),
+            name: if is_50 {
+                "RTX 50 系 (Blackwell) 专属护航".into()
+            } else {
+                "RTX 40 系 (Ada) 专属护航".into()
+            },
+            status: "ok".into(),
+            detail: if is_50 {
+                format!("驱动 {drv} · 原生支持多帧生成 (MFG) 与 Wave32 阴影局部化，请勿安装第三方 MFG-Unlocker 避免冲突")
+            } else {
+                format!("驱动 {drv} · 原生支持 DLSS 帧生成、Reflex 低延迟与 Wave32 阴影局部化，原生 2K 满血适配")
+            },
+            action: None,
+            meta_value: None,
+        });
+    }
+
+    // 15. NVIDIA DRS Shader Heap check (selectable 512 default / 1024 / 2048 MiB)
+    if is_nvidia {
+        let heap_ok = nv_heap_mb.is_some_and(|mb| mb >= 1024);
+        let cur_mb = nv_heap_mb.unwrap_or(512);
+        items.push(HealthCheckItem {
+            id: "nv_shader_heap".into(),
+            name: "NVIDIA 驱动着色器堆上限 (0x001ABC0F)".into(),
+            status: if heap_ok { "ok" } else { "warn" }.into(),
+            detail: if heap_ok {
+                format!("当前已设为 {cur_mb} MiB（覆盖全部三引擎），可随时点击上方按钮自由切换 512 / 1024 / 2048 MiB")
+            } else {
+                format!("当前为驱动默认 {cur_mb} MiB（GTA6 大场景易爆并触发 0x887A0005 设备丢失崩溃），请点击上方选择 1024 或 2048 MiB")
+            },
+            action: Some("fix_nv_shader_heap".into()),
+            meta_value: Some(cur_mb.to_string()),
+        });
+
+        // 16. DLSS 5 Neural Rendering Prerequisite (dlss-nr-compat/nvngx_dlssnr.dll)
+        let nr_path = root.join("dlss-nr-compat").join("nvngx_dlssnr.dll");
+        let nr_ok = nr_path.is_file() || root.join("nvngx_dlssnr.dll").is_file();
+        let nr_mb = fs::metadata(&nr_path)
+            .or_else(|_| fs::metadata(root.join("nvngx_dlssnr.dll")))
+            .map(|m| m.len() as f64 / (1024.0 * 1024.0))
+            .unwrap_or(0.0);
+        let drv = gpu.as_ref().map(|g| g.driver.as_str()).unwrap_or("");
+        let drv_hint = match crate::runtime_deploy::parse_driver_ver(drv) {
+            Some(v) if v >= (610, 88) => format!(" · 驱动 {drv} 满足 ≥610.88"),
+            Some(_) => format!(" · 当前驱动 {drv}（开启 DLSS 5 需 ≥610.88 且使用 VODKA 内核）"),
+            None => String::new(),
+        };
+        items.push(HealthCheckItem {
+            id: "dlss5_nr".into(),
+            name: "DLSS 5 神经渲染前置 (nvngx_dlssnr.dll)".into(),
+            status: if nr_ok { "ok" } else { "warn" }.into(),
+            detail: if nr_ok {
+                format!("前置模型已就绪（{nr_mb:.1} MB）{drv_hint}")
+            } else {
+                format!("未检测到 dlss-nr-compat\\nvngx_dlssnr.dll，开启 DLSS 5 必备（支持一键下载部署或导入本地文件）{drv_hint}")
+            },
+            action: Some("deploy_dlss5".into()),
+            meta_value: Some(if nr_ok { "ready" } else { "missing" }.into()),
+        });
+    }
 
     HealthReport {
         build_id,
@@ -409,5 +868,19 @@ pub fn run_health_check(root: &Path, cache_dir: &Path, hw: &HardwareProfile) -> 
         is_ultimate_power,
         cache_total_gb,
         items,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_nv_shader_heap_mb_parses_real_output() {
+        let ok_out = "ccf-kernel-2.0.exe: profile \"Larp (shader heap)\", shader heap 2048 MiB (0x80000000)\nError: NvAPI_DRS_GetBaseProfile failed (-163)\n";
+        assert_eq!(parse_nv_shader_heap_mb(ok_out), Some(2048));
+
+        let def_out = "ccf-kernel-2.0.exe: no custom profile (driver default)\n";
+        assert_eq!(parse_nv_shader_heap_mb(def_out), None);
     }
 }

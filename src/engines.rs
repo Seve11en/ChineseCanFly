@@ -57,6 +57,14 @@ pub fn ensure_engine_supported_on_host(engine_id: &str) -> Result<(), String> {
     }
 }
 
+pub const CCF_V204_ZNVER5_PGO_TAG: &str = "ccf2-v204-znver5-pgo-20261219";
+pub const CCF_V204_ZNVER5_PGO_SHA256: &str =
+    "A8C96D8D9468530C0B0CC37A38AA5A4D4D76C0462D953F72C792AEC9AB367C8C";
+
+pub const CCF_V204_ZNVER4_PGO_TAG: &str = "ccf2-v204-znver4-pgo-20261219";
+pub const CCF_V204_ZNVER4_PGO_SHA256: &str =
+    "CBB758B1B0B27D33E861D3268AE15F9DE7C052B5136A4B9B925A0DF420219F23";
+
 pub const CCF_STAGE6_UI_TAG: &str = "ccf2-stage6-ui-unified-20261219";
 pub const CCF_STAGE6_UI_SHA256: &str =
     "461D7DCE1C1667D22E18604A6F59C428BDEEA79029135C3ACAEF5C64BC662758";
@@ -299,7 +307,6 @@ impl Sha256 {
     }
 }
 
-#[cfg(test)]
 pub fn sha256_bytes_hex(data: &[u8]) -> String {
     let mut h = Sha256::new();
     h.update(data);
@@ -449,21 +456,56 @@ pub fn engine_cache_slot_for_version(
     shader_cache_root.join(eid)
 }
 
-pub fn is_zen4_or_zen5_cpu(hw: &HardwareProfile) -> bool {
+pub fn is_zen5_cpu(hw: &HardwareProfile) -> bool {
     let cpu = hw.cpu_name.to_ascii_uppercase();
     let arch = hw.cpu_arch_label.to_ascii_uppercase();
     let is_amd_ryzen = cpu.contains("RYZEN") || arch.contains("X3D") || arch.contains("ZEN");
     if !is_amd_ryzen {
         return false;
     }
-    let has_zen45_model = [
+    [
         "9800X3D", "9950X3D", "9900X3D", "9700X", "9600X", "9950X", "9900X",
-        "7800X3D", "7950X3D", "7900X3D", "7700X", "7600X", "7950X", "7900X", "7700", "7600",
-        "8700G", "8600G", "AI 9", "ZEN 5", "ZEN 4",
+        "9955HX", "9955HX3D", "9850HX", "AI 9", "AI 7", "AI 3", "ZEN 5",
     ]
     .iter()
-    .any(|tok| cpu.contains(tok) || arch.contains(tok));
-    has_zen45_model || arch.contains("X3D")
+    .any(|tok| cpu.contains(tok) || arch.contains(tok))
+}
+
+pub fn is_zen4_cpu(hw: &HardwareProfile) -> bool {
+    if is_zen5_cpu(hw) {
+        return false;
+    }
+    let cpu = hw.cpu_name.to_ascii_uppercase();
+    let arch = hw.cpu_arch_label.to_ascii_uppercase();
+    let is_amd_ryzen = cpu.contains("RYZEN") || arch.contains("X3D") || arch.contains("ZEN");
+    if !is_amd_ryzen {
+        return false;
+    }
+    [
+        "7800X3D", "7950X3D", "7900X3D", "7700X", "7600X", "7950X", "7900X", "7700", "7600",
+        "7840", "7940", "7845", "7945", "7745", "7640",
+        "8700G", "8600G", "8845", "8945", "8840", "8645", "ZEN 4",
+    ]
+    .iter()
+    .any(|tok| cpu.contains(tok) || arch.contains(tok))
+}
+
+pub fn is_zen4_or_zen5_cpu(hw: &HardwareProfile) -> bool {
+    is_zen5_cpu(hw) || is_zen4_cpu(hw)
+}
+
+/// Choose the optimal instruction-set build of `ccf-zen` for this machine:
+/// - Zen 5 CPUs (9800X3D / 9950X3D / Ryzen 9000 / AI 300) -> znver5 PGO + Fat-LTO
+/// - Zen 4 CPUs (7800X3D / 7950X3D / 7840H / Ryzen 7000/8000) -> znver4 PGO + Fat-LTO
+/// - Intel / older AMD CPUs without AVX-512 -> AVX2 universal Stage 6 UI fallback
+pub fn preferred_ccf_tag_for_hw(hw: &HardwareProfile) -> &'static str {
+    if is_zen5_cpu(hw) {
+        CCF_V204_ZNVER5_PGO_TAG
+    } else if is_zen4_cpu(hw) {
+        CCF_V204_ZNVER4_PGO_TAG
+    } else {
+        CCF_STAGE6_UI_TAG
+    }
 }
 
 /// Recommend the best engine launch item for this machine's CPU × GPU architecture.
@@ -514,7 +556,12 @@ pub fn build_adaptive_engine_profile(
             env.insert("LARP_LATE_MOST".into(), "384".into());
             env.insert("LARP_PRECISE_COPY_WAIT".into(), "1".into());
             env.insert("LARP_INLINE_GFX_PIECES".into(), "1".into());
-            env.insert("LARP_CCF_AA_POLICY".into(), "fast_cnn".into());
+            // Verified A/B (2026-12-19, Native 2K HW RT):
+            // DLSS Preset K + game reactive mask cuts high-freq fence/foliage edge flicker by -29.3%
+            // and white ringing spikes by -72.7% vs Preset M, with +4 FPS gain and 0 pipeline recompiles.
+            env.insert("LARP_CCF_AA_POLICY".into(), "baseline_m".into());
+            env.insert("LARP_DLSS_PRESET".into(), "K".into());
+            env.insert("LARP_DLSS_REACTIVE".into(), "1".into());
             env.insert("LARP_CCF_VRS_MODE".into(), "off".into());
             env.insert("LARP_CCF_RT_FAST_SHADOWS".into(), "off".into());
             // Plan A (verified 2026-12-19): leave LARP_SHADER_TUNE_JSON unset so the kernel
@@ -523,23 +570,40 @@ pub fn build_adaptive_engine_profile(
             env.insert("LARP_CARD_TIMES".into(), "0".into());
             env.insert("LARP_SUBMIT_COUNTERS".into(), "0".into());
             tags.extend([
-                "92项 sm_120 无损着色器调优".into(),
-                "P0 内联上传 (零 ID 1047)".into(),
-                if version_tag == CCF_STAGE6_UI_TAG {
+                if version_tag == CCF_V204_ZNVER5_PGO_TAG {
+                    "Zen 5 PGO+Fat-LTO 满血版".into()
+                } else if version_tag == CCF_V204_ZNVER4_PGO_TAG {
+                    "Zen 4 PGO+Fat-LTO 满血版".into()
+                } else {
+                    "92项 sm_120 无损着色器调优".into()
+                },
+                if version_tag == CCF_V204_ZNVER5_PGO_TAG || version_tag == CCF_V204_ZNVER4_PGO_TAG {
+                    "防树木/铁丝网闪烁修复".into()
+                } else {
+                    "P0 内联上传 (零 ID 1047)".into()
+                },
+                if version_tag == CCF_STAGE6_UI_TAG
+                    || version_tag == CCF_V204_ZNVER5_PGO_TAG
+                    || version_tag == CCF_V204_ZNVER4_PGO_TAG
+                {
                     "自研中文 F9/F10 赛博界面".into()
                 } else {
                     "原生 2K 无损·零运行时错误".into()
                 },
             ]);
             let rec = if hw.vram_gb >= 12 { "native_rampage" } else { hw.rec_preset_id.as_str() };
-            let label = if version_tag == CCF_STAGE6_UI_TAG {
-                "Zen 4/5 × CCF 2.0 方案A + 自研中文 F9/F10 (ed26574)".to_string()
+            let label = if version_tag == CCF_V204_ZNVER5_PGO_TAG {
+                "Zen 5 × CCF 2.0 v2.0.4 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+            } else if version_tag == CCF_V204_ZNVER4_PGO_TAG {
+                "Zen 4 × CCF 2.0 v2.0.4 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+            } else if version_tag == CCF_STAGE6_UI_TAG {
+                "Zen 4/5 × CCF 2.0 方案A + 自研中文 F9/F10 (ed26574 · 通用 AVX2)".to_string()
             } else {
                 "Zen 4/5 × CCF 2.0 阶段六方案A (5383fc7 · sm_120 无损调优)".to_string()
             };
             (
                 label,
-                format!("已按 {short_cpu} + {short_gpu} × 自研 Zen 4/5 ({ver_disp}) 三维自适应：已启用 92 项 sm_120 无损着色器调优、P0 内联上传与自研中文 F9/F10"),
+                format!("已按 {short_cpu} + {short_gpu} × 自研 Zen 4/5 ({ver_disp}) 三维自适应：已启用防树木/铁丝网闪烁修复、DLSS Preset K + Reactive、92 项 sm_120 无损调优与自研中文 F9/F10"),
                 rec.to_string(),
                 false,
                 false,
@@ -549,7 +613,9 @@ pub fn build_adaptive_engine_profile(
             env.insert("LARP_LATE_MOST".into(), "384".into());
             env.insert("LARP_PRECISE_COPY_WAIT".into(), "1".into());
             env.insert("LARP_INLINE_GFX_PIECES".into(), "1".into());
-            env.insert("LARP_CCF_AA_POLICY".into(), "fast_cnn".into());
+            env.insert("LARP_CCF_AA_POLICY".into(), "baseline_m".into());
+            env.insert("LARP_DLSS_PRESET".into(), "K".into());
+            env.insert("LARP_DLSS_REACTIVE".into(), "1".into());
             env.insert("LARP_CCF_VRS_MODE".into(), "off".into());
             env.insert("LARP_CCF_RT_FAST_SHADOWS".into(), "off".into());
             env.insert("LARP_SHADER_TUNE_JSON".into(), "off".into());
@@ -572,7 +638,9 @@ pub fn build_adaptive_engine_profile(
         "ccf-s1-fallback" => {
             env.insert("LARP_LATE_MOST".into(), "384".into());
             env.insert("LARP_PRECISE_COPY_WAIT".into(), "1".into());
-            env.insert("LARP_CCF_AA_POLICY".into(), "fast_cnn".into());
+            env.insert("LARP_CCF_AA_POLICY".into(), "baseline_m".into());
+            env.insert("LARP_DLSS_PRESET".into(), "K".into());
+            env.insert("LARP_DLSS_REACTIVE".into(), "1".into());
             env.insert("LARP_CARD_TIMES".into(), "0".into());
             tags.extend([
                 "阶段一回退基线 (3f8f322)".into(),
@@ -701,6 +769,8 @@ pub fn pinned_expected_sha256(engine_id: &str, tag: &str) -> Option<&'static str
         return None;
     }
     match tag {
+        CCF_V204_ZNVER5_PGO_TAG | "2.0.4-znver5-pgo" => Some(CCF_V204_ZNVER5_PGO_SHA256),
+        CCF_V204_ZNVER4_PGO_TAG | "2.0.4-znver4-pgo" => Some(CCF_V204_ZNVER4_PGO_SHA256),
         CCF_STAGE6_UI_TAG | "2.0.0-stage6-ui" | "ed26574" => Some(CCF_STAGE6_UI_SHA256),
         CCF_STAGE5_FINAL_TAG | "2.0.0-stage5-final" | "5383fc7" => Some(CCF_STAGE5_FINAL_SHA256),
         CCF_P0_STABLE_TAG | "2.0.0-p0-stable" | "997b555" => Some(CCF_P0_STABLE_SHA256),
@@ -782,8 +852,24 @@ fn write_version_meta(ver_dir: &Path, meta: &VersionMeta) -> Result<(), String> 
 pub fn auto_seed_local_ccf_binaries(root: &Path) {
     let candidates: &[(&str, &str, &str, &[&str])] = &[
         (
+            CCF_V204_ZNVER5_PGO_TAG,
+            "CCF 2.0 v2.0.4 Zen 5 PGO+Fat-LTO（防树/铁丝网闪烁 · 9800X3D/9950X3D 专享）",
+            CCF_V204_ZNVER5_PGO_SHA256,
+            &[
+                r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver5-pgo.exe",
+            ],
+        ),
+        (
+            CCF_V204_ZNVER4_PGO_TAG,
+            "CCF 2.0 v2.0.4 Zen 4 PGO+Fat-LTO（防树/铁丝网闪烁 · 7800X3D/7840H 专享）",
+            CCF_V204_ZNVER4_PGO_SHA256,
+            &[
+                r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver4-pgo.exe",
+            ],
+        ),
+        (
             CCF_STAGE6_UI_TAG,
-            "CCF 2.0 方案A + 自研中文F9/F10 (ed26574 · 92项 sm_120 无损)",
+            "CCF 2.0 方案A + 自研中文F9/F10 (ed26574 · 通用 AVX2 兼容)",
             CCF_STAGE6_UI_SHA256,
             &[
                 r"F:\GTA6pc进度\04_开发源码仓库\ccf-kernel-2.0\target\release\larp.exe",
@@ -977,11 +1063,13 @@ pub fn list_installed_versions(root: &Path, engine_id: &str, active_ver: &str) -
     // followed by Stage 6 Plan A, P0 stable, and Stage 1 fallback.
     if eid == ENGINE_CCF_ZEN {
         items.sort_by_key(|it| match it.tag.as_str() {
-            CCF_STAGE6_UI_TAG => 0,
-            CCF_STAGE5_FINAL_TAG => 1,
-            CCF_P0_STABLE_TAG => 2,
-            CCF_STAGE1_FALLBACK_TAG => 3,
-            _ => 4,
+            CCF_V204_ZNVER5_PGO_TAG => 0,
+            CCF_V204_ZNVER4_PGO_TAG => 1,
+            CCF_STAGE6_UI_TAG => 2,
+            CCF_STAGE5_FINAL_TAG => 3,
+            CCF_P0_STABLE_TAG => 4,
+            CCF_STAGE1_FALLBACK_TAG => 5,
+            _ => 6,
         });
     }
     items
@@ -1826,7 +1914,19 @@ pub fn import_local_engine_exe(
     let sha = sha256_file_hex(src_exe)?;
 
     // Auto-recognize our official pinned CCF 2.0 SHA-256 hashes!
-    let (tag, disp, expected) = if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_STAGE6_UI_SHA256) {
+    let (tag, disp, expected) = if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_V204_ZNVER5_PGO_SHA256) {
+        (
+            CCF_V204_ZNVER5_PGO_TAG.to_string(),
+            "CCF 2.0 v2.0.4 Zen 5 PGO+Fat-LTO（防闪烁 · 已验签）".to_string(),
+            CCF_V204_ZNVER5_PGO_SHA256.to_string(),
+        )
+    } else if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_V204_ZNVER4_PGO_SHA256) {
+        (
+            CCF_V204_ZNVER4_PGO_TAG.to_string(),
+            "CCF 2.0 v2.0.4 Zen 4 PGO+Fat-LTO（防闪烁 · 已验签）".to_string(),
+            CCF_V204_ZNVER4_PGO_SHA256.to_string(),
+        )
+    } else if eid == ENGINE_CCF_ZEN && sha.eq_ignore_ascii_case(CCF_STAGE6_UI_SHA256) {
         (
             CCF_STAGE6_UI_TAG.to_string(),
             "CCF 2.0 方案A + 自研中文F9/F10 (ed26574 · 已验签)".to_string(),
@@ -2076,5 +2176,44 @@ mod tests {
         }
 
         let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn preferred_ccf_tag_matches_zen5_zen4_and_intel_safely() {
+        let mk_hw = |cpu: &str| {
+            crate::hardware::build_profile_from_spec(crate::hardware::HardwareRawSpec {
+                gpu_name: "NVIDIA GeForce RTX 5070".into(),
+                vram_total_mb: 12288,
+                cpu_name: cpu.into(),
+                cpu_threads: 16,
+                ram_total_gb: 32,
+                ram_speed_mt: 6000,
+                ram_type: "DDR5".into(),
+                monitor_width: 2560,
+                monitor_height: 1440,
+                monitor_hz: 165,
+                is_amd_edition: false,
+            })
+        };
+        assert_eq!(
+            preferred_ccf_tag_for_hw(&mk_hw("AMD Ryzen 7 9800X3D 8-Core Processor")),
+            CCF_V204_ZNVER5_PGO_TAG
+        );
+        assert_eq!(
+            preferred_ccf_tag_for_hw(&mk_hw("AMD Ryzen 9 9950X3D 16-Core Processor")),
+            CCF_V204_ZNVER5_PGO_TAG
+        );
+        assert_eq!(
+            preferred_ccf_tag_for_hw(&mk_hw("AMD Ryzen 7 7800X3D 8-Core Processor")),
+            CCF_V204_ZNVER4_PGO_TAG
+        );
+        assert_eq!(
+            preferred_ccf_tag_for_hw(&mk_hw("AMD Ryzen 7 7840H w/ Radeon 780M Graphics")),
+            CCF_V204_ZNVER4_PGO_TAG
+        );
+        assert_eq!(
+            preferred_ccf_tag_for_hw(&mk_hw("Intel(R) Core(TM) i9-14900K")),
+            CCF_STAGE6_UI_TAG
+        );
     }
 }

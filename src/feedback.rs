@@ -221,12 +221,33 @@ fn collect_log_excerpt(root: &Path, terminal_text: &str) -> (String, usize, usiz
     };
 
     let clean = diag_export::sanitize_text(&raw_log);
-    let lines: Vec<&str> = clean.lines().collect();
+    let all_lines: Vec<&str> = clean.lines().collect();
+    // Slice from the last launcher session start marker so old historical sessions never contaminate
+    // the current problem report or inflate error counts.
+    let session_start_idx = if source_label == "logs/launcher.log" {
+        all_lines
+            .iter()
+            .rposition(|l| l.contains("[launcher] Vice Turbo Launcher started"))
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    let sliced = session_start_idx > 0;
+    let lines = &all_lines[session_start_idx..];
     let total_lines = lines.len();
 
     let mut error_lines: Vec<String> = Vec::new();
     for (idx, line) in lines.iter().enumerate() {
         let low = line.to_ascii_lowercase();
+        if low.contains("[advisor]")
+            || low.contains("可能导致")
+            || low.contains("may cause")
+            || low.contains("nv-profile")
+            || low.contains("着色器堆")
+            || low.contains("shader heap")
+        {
+            continue;
+        }
         if low.contains("device removed")
             || low.contains("device_removed")
             || low.contains("device_hung")
@@ -250,9 +271,10 @@ fn collect_log_excerpt(root: &Path, terminal_text: &str) -> (String, usize, usiz
         error_lines = error_lines.split_off(error_lines.len() - 80);
     }
 
+    let scope_note = if sliced { "，已自动切片最近一次启动会话" } else { "" };
     let mut out = String::new();
     out.push_str(&format!(
-        "=== 关键错误与警告摘要（共命中 {error_count} 条，来源：{source_label}，总计 {total_lines} 行）===\n"
+        "=== 关键错误与警告摘要（共命中 {error_count} 条，来源：{source_label}，本局计 {total_lines} 行{scope_note}）===\n"
     ));
     if error_lines.is_empty() {
         out.push_str("(未检测到明显报错关键词)\n");
@@ -730,5 +752,33 @@ mod tests {
             parse_gateway_response(500, r#"{"success":"false","message":"Server busy"}"#),
             GatewayOutcome::Failed(_)
         ));
+    }
+
+    #[test]
+    fn collect_log_excerpt_slices_latest_session_and_skips_advisor() {
+        let tmp = std::env::temp_dir().join(format!(
+            "ccf_feedback_slice_test_{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("logs")).unwrap();
+        let log = "\
+[launcher] Vice Turbo Launcher started (play:old@1)
+ERROR old_session_crash 0x887A0005
+[launcher] play:old@1 finished (exit=1, device_removed=true)
+
+[launcher] Vice Turbo Launcher started (play:ccf-zen@v204)
+[stdout] [advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。
+[stdout] INFO world entered ok
+";
+        fs::write(tmp.join("logs").join("launcher.log"), log).unwrap();
+
+        let (excerpt, err_cnt, lines, _) = collect_log_excerpt(&tmp, "");
+        assert_eq!(err_cnt, 0, "advisor hint and old session errors must not be counted");
+        assert_eq!(lines, 3, "should only count lines from latest session");
+        assert!(!excerpt.contains("old_session_crash"));
+        assert!(excerpt.contains("已自动切片最近一次启动会话"));
+
+        let _ = fs::remove_dir_all(&tmp);
     }
 }

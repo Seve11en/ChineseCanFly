@@ -48,6 +48,8 @@ pub const LEGACY_SCRUB_ENV_KEYS: &[&str] = &[
     "LARP_LATE_MOST",
     "LARP_PRECISE_COPY_WAIT",
     "LARP_CCF_AA_POLICY",
+    "LARP_DLSS_PRESET",
+    "LARP_DLSS_REACTIVE",
 ];
 
 fn default_true() -> bool {
@@ -496,7 +498,13 @@ pub fn load_state(root: &Path, hw: &HardwareProfile) -> LauncherState {
         let cur = engine_versions.get(eid).cloned().unwrap_or_default();
         let inst = engines::list_installed_versions(root, eid, &cur);
         if cur.is_empty() || !inst.iter().any(|x| x.tag == cur) {
-            if let Some(first) = inst.first() {
+            let preferred = if eid == ENGINE_CCF_ZEN {
+                let want = engines::preferred_ccf_tag_for_hw(hw);
+                inst.iter().find(|x| x.tag == want).or_else(|| inst.first())
+            } else {
+                inst.first()
+            };
+            if let Some(first) = preferred {
                 engine_versions.insert(eid.to_string(), first.tag.clone());
             }
         }
@@ -820,7 +828,7 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             }
             ini_patch.insert("upscaler".into(), upscaler);
             ini_patch.insert("upscaler_mode".into(), "native".into());
-            ini_patch.insert("upscaler_sharpening".into(), "0.5".into());
+            ini_patch.insert("upscaler_sharpening".into(), "0.0".into());
             ini_patch.insert("ray_reconstruction".into(), "off".into());
             ini_patch.insert("frame_generation".into(), "__DELETE__".into());
             ini_patch.insert("frame_generator".into(), fg_vendor);
@@ -857,7 +865,7 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             }
             ini_patch.insert("upscaler".into(), upscaler);
             ini_patch.insert("upscaler_mode".into(), "quality".into());
-            ini_patch.insert("upscaler_sharpening".into(), "0.2".into());
+            ini_patch.insert("upscaler_sharpening".into(), "0.0".into());
             ini_patch.insert("ray_reconstruction".into(), "off".into());
             ini_patch.insert("frame_generation".into(), "__DELETE__".into());
             ini_patch.insert("frame_generator".into(), fg_vendor);
@@ -950,18 +958,20 @@ pub fn apply_preset(root: &Path, preset_id: &str, hw: &HardwareProfile) -> Resul
             ini_patch.insert("map_msaa".into(), "off".into());
         }
         "fg2x_highhz" => {
-            st.subrender_workers = hw.rec_subrender_async;
+            // Keep Series S profile + async_compute=off on RTX 40/50 to prevent
+            // street RT TDR (51 pending submissions / 1.8s hang on RTX 5080) and
+            // unlock 8-thread lighting/phase-11 split on 16T+ X3D CPUs.
+            st.console = "series-s".into();
+            st.subrender_workers = if hw.cpu_threads >= 16 { 8 } else { hw.rec_subrender_async };
             st.allow_tearing = true;
-            st.async_compute = hw
-                .option_rules
-                .get("async_compute:on")
-                .is_none_or(|r| r.status != "block");
+            st.async_compute = false;
             for k in secondary_keys {
                 ini_patch.insert(k.into(), "__DELETE__".into());
             }
+            ini_patch.insert("async_compute_enabled".into(), "off".into());
             ini_patch.insert("upscaler".into(), upscaler);
             ini_patch.insert("upscaler_mode".into(), if is_low_vram { "balanced" } else { "quality" }.into());
-            ini_patch.insert("upscaler_sharpening".into(), "0.2".into());
+            ini_patch.insert("upscaler_sharpening".into(), "0.0".into());
             ini_patch.insert("ray_reconstruction".into(), "off".into());
             ini_patch.insert("frame_generator".into(), fg_vendor);
             ini_patch.insert("frame_generation".into(), "2x".into());

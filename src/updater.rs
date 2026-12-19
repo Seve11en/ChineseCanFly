@@ -740,6 +740,46 @@ pub fn ensure_v077_shaders_synced(root_dir: &Path) -> bool {
     true
 }
 
+/// Offline one-click deployment of the bundled 183 official VODKA v0.7.7 shader-replace files
+/// into `target_sr_dir` (e.g. `<root>/engines/vodka/v0.7.7/shader-replace` or `<root>/shader-replace`).
+pub fn deploy_v077_shaders_to(target_sr_dir: &Path) -> Result<usize, String> {
+    let tmp_zip = std::env::temp_dir().join(format!("ccf_v077_sr_deploy_{}.zip", std::process::id()));
+    let tmp_sr = target_sr_dir.with_extension("v077_deploy_tmp");
+    let _ = fs::remove_dir_all(&tmp_sr);
+    fs::write(&tmp_zip, V077_SHADERS_ZIP)
+        .map_err(|e| format!("写入内置着色器压缩包失败: {e}"))?;
+    let res = extract_zip_ps(&tmp_zip, &tmp_sr);
+    let _ = fs::remove_file(&tmp_zip);
+    res?;
+    if !tmp_sr.join("6f225b641c5b0708.compute.dxil").is_file() {
+        let _ = fs::remove_dir_all(&tmp_sr);
+        return Err("内置着色器包完整性校验失败".into());
+    }
+    if let Some(p) = target_sr_dir.parent() {
+        let _ = fs::create_dir_all(p);
+    }
+    let bak = target_sr_dir.with_extension("v077_deploy_bak");
+    let _ = fs::remove_dir_all(&bak);
+    let had_old = target_sr_dir.is_dir();
+    if had_old {
+        fs::rename(target_sr_dir, &bak)
+            .map_err(|e| format!("备份旧着色器目录失败: {e}"))?;
+    }
+    if let Err(e) = fs::rename(&tmp_sr, target_sr_dir) {
+        if had_old && bak.is_dir() {
+            let _ = fs::rename(&bak, target_sr_dir);
+        }
+        let _ = fs::remove_dir_all(&tmp_sr);
+        return Err(format!("部署着色器目录失败: {e}"));
+    }
+    let _ = fs::write(target_sr_dir.join(".v077_synced"), b"v0.7.7-183-synced\n");
+    let _ = fs::remove_dir_all(&bak);
+    let count = fs::read_dir(target_sr_dir)
+        .map(|rd| rd.flatten().count())
+        .unwrap_or(183);
+    Ok(count)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

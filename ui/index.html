@@ -14,7 +14,7 @@
         <img src="icon.png" class="brand-logo-img" alt="中国人能飞" />
         <div>
           <div class="brand-title" id="brandTitle">中国人能飞</div>
-          <div class="brand-sub" id="brandSub">三引擎融合版 · v2.0.0</div>
+          <div class="brand-sub" id="brandSub">三引擎融合版 · v2.0.4</div>
         </div>
       </div>
 
@@ -87,6 +87,28 @@
           <div class="btn-row">
             <button class="btn-primary btn-sm" id="btnSetupGame">选择游戏本体目录</button>
             <button class="btn-ghost btn-sm" id="btnSetupAutoScan">全盘自动识别</button>
+          </div>
+        </div>
+
+        <div class="alert-bar alert-danger hidden" id="modCrashBanner">
+          <div class="alert-text">
+            <strong>检测到上次开启 MOD 时异常退出</strong>
+            <span class="muted" id="modCrashDesc">高概率为插件版本冲突，可一键临时禁用 MOD 安全重试（不会删除任何文件，随时一键恢复）。</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-safe btn-sm" id="btnRetryNoMods">一键禁用 MOD 安全重试</button>
+            <button class="link-btn" id="btnModCrashDismiss">忽略</button>
+          </div>
+        </div>
+
+        <div class="alert-bar alert-info hidden" id="warmupBanner">
+          <div class="alert-text">
+            <strong>检测到内核已更新 · 建议先满核预热着色器</strong>
+            <span class="muted" id="warmupBannerDesc">将自动调用 X3D 全核高优先级预编译，预热完进城零卡顿。</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn-primary btn-sm" id="btnQuickWarmup">全核满速预热</button>
+            <button class="link-btn" id="btnWarmupDismiss">稍后</button>
           </div>
         </div>
 
@@ -184,6 +206,19 @@
               <button type="button" class="q-btn" data-fps="100">100</button>
             </div>
           </div>
+        </div>
+
+        <!-- Latest Session Performance Report & Root-Cause Attribution (Local Only) -->
+        <div class="session-strip hidden" id="sessionHomeCard">
+          <div class="session-strip-head">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+              <span class="session-pill">上局实机战报</span>
+              <strong id="sessionHomeCause">正在读取上局性能分析...</strong>
+            </div>
+            <button class="link-btn" id="btnSessionViewHistory">查看全部战报与卡顿归因 →</button>
+          </div>
+          <div class="session-metrics-row" id="sessionHomeMetrics"></div>
+          <div class="muted" style="font-size:12px;margin-top:6px" id="sessionHomeTip"></div>
         </div>
 
         <!-- 4 Hardware-Adaptive Presets -->
@@ -469,6 +504,20 @@
                 <button type="button" class="btn-primary btn-sm" id="btnDlss5AutoMatch">✨ 一键匹配当前系统（推荐）</button>
                 <span class="muted" id="dlss5RecHint">将按本机显卡、显存与当前启动项自动匹配最佳方案</span>
               </div>
+              <div class="dlss5-prereq-box" id="dlss5PrereqBox">
+                <div class="dlss5-pill-row" id="dlss5PrereqPills">
+                  <span class="tag badge-neutral">正在检测 DLSS 5 前置环境...</span>
+                </div>
+                <div class="btn-row" style="margin-top:8px;flex-wrap:wrap">
+                  <button type="button" class="btn-primary btn-sm" id="btnDeployDlss5Online">⬇ 一键下载并部署 DLSS 5 前置</button>
+                  <button type="button" class="btn-ghost btn-sm" id="btnImportDlss5Local">📁 导入本地 DLL / 压缩包</button>
+                  <button type="button" class="btn-safe btn-sm hidden" id="btnSwitchVodkaForDlss5">🔄 一键切至 VODKA 启动项</button>
+                </div>
+                <div class="rt-progress-inline hidden" id="dlss5ProgressWrap">
+                  <div class="rt-progress-meta" id="dlss5ProgressText">准备部署...</div>
+                  <div class="rt-progress-track"><div class="rt-progress-fill" id="dlss5ProgressFill" style="width:0%"></div></div>
+                </div>
+              </div>
               <div class="btn-row" style="margin-bottom:12px" id="dlss5PresetRow">
                 <button type="button" class="btn-safe btn-sm" id="btnDlss5Reset">关闭并还原默认</button>
                 <button type="button" class="btn-ghost btn-sm" id="btnDlss5Rec75">75% 流畅预设</button>
@@ -719,15 +768,32 @@
 
           <div class="card">
             <div class="card-title-row">
-              <span class="card-title" style="margin:0">共享模组与插件管理</span>
-              <button class="btn-ghost btn-sm" id="btnOpenMods">打开 MOD 目录</button>
+              <span class="card-title" style="margin:0">共享模组与插件管理 <small class="muted" id="modActiveBadge"></small></span>
+              <div class="btn-row">
+                <button class="btn-ghost btn-sm" id="btnSuspendAllMods">一键全部暂停</button>
+                <button class="btn-safe btn-sm hidden" id="btnRestoreAllMods">一键恢复全部</button>
+                <button class="btn-ghost btn-sm" id="btnOpenMods">打开 MOD 目录</button>
+              </div>
             </div>
             <div class="list-stack" id="modList"></div>
 
             <div class="divider"></div>
             <div class="card-title-row">
+              <span class="card-title" style="margin:0">精选社区 MOD · GitHub 直装（自动校验，不执行未知程序）</span>
+            </div>
+            <div class="list-stack" id="communityModList" style="margin-top:8px"></div>
+            <div class="btn-row" style="margin-top:10px">
+              <input type="text" id="inpCustomModRepo" class="input-text" placeholder="输入任意 GitHub 仓库（如 owner/repo）一键安全安装" style="flex:1" />
+              <button class="btn-primary btn-sm" id="btnInstallCustomMod">安全安装</button>
+            </div>
+
+            <div class="divider"></div>
+            <div class="card-title-row">
               <span class="card-title" style="margin:0">主角换模配置（protagonist-swap.ini）</span>
               <button class="btn-primary btn-sm" id="btnSaveSwap">保存换模</button>
+            </div>
+            <div class="muted" style="font-size:12px;margin-top:6px">
+              启动器已自动将共享 MOD 与 <code>ViceHook.dll</code> 挂载到各引擎目录；若换模缺身体/透明皮肤，请把服装编号改为 <code>0</code>。
             </div>
             <div id="swapFormWrap" class="form-grid" style="margin-top:10px"></div>
           </div>
@@ -742,17 +808,42 @@
             <p class="muted">核查本机运行环境、按当前启动项或全部分槽安全清理缓存，并实时查看输出日志</p>
           </div>
           <div class="btn-row">
+            <button class="btn-primary" id="btnRepairAllRuntimes">⬇ 一键补齐缺失运行库</button>
+            <button class="btn-ghost" id="btnImportRuntimeZip">📁 导入压缩包补齐</button>
             <button class="btn-safe" id="btnExportDiagHealth">导出脱敏排障包</button>
             <button class="btn-danger" id="btnClearCacheHealth">清当前引擎缓存</button>
             <button class="btn-ghost" id="btnClearAllCacheHealth">清全部三引擎缓存</button>
             <button class="btn-ghost" id="btnPrepFast">快速预热</button>
             <button class="btn-ghost" id="btnPrepBal">均衡预热</button>
             <button class="btn-ghost" id="btnPrepFull">完整预热</button>
-            <button class="btn-primary" id="btnRunHealth">重新体检</button>
+            <button class="btn-ghost" id="btnRunHealth">重新体检</button>
           </div>
         </div>
 
+        <div class="card rt-progress-card hidden" id="runtimeDeployProgress" style="margin-bottom:14px">
+          <div class="card-title-row">
+            <span class="card-title" style="margin:0" id="runtimeProgressTitle">正在一键补齐运行库...</span>
+            <span class="tag tag-info" id="runtimeProgressPct">0%</span>
+          </div>
+          <div class="rt-progress-meta" id="runtimeProgressText">正在连接镜像节点并校验组件...</div>
+          <div class="rt-progress-track"><div class="rt-progress-fill" id="runtimeProgressFill" style="width:0%"></div></div>
+        </div>
+
         <div class="health-grid" id="healthGrid"></div>
+
+        <!-- ==================== SESSION PERFORMANCE REPORTS & STUTTER ATTRIBUTION ==================== -->
+        <div class="card" id="sessionHistoryCard" style="margin-top:16px">
+          <div class="card-title-row">
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <span class="card-title" style="margin:0">每局实机性能战报与“为什么卡顿”归因（纯本地）</span>
+              <span class="pill-note" id="sessionPlaytimeBadge">累计游玩：0 分钟</span>
+            </div>
+            <span class="muted" style="font-size:12px">自动解析内核实机帧率、1% Low、>65ms 卡顿与显存峰值，升级版本前后自动对比</span>
+          </div>
+          <div class="list-stack" id="sessionHistoryList" style="margin-top:10px">
+            <div class="muted" style="padding:10px">暂无对局记录。正常启动并游玩一次后，这里会自动生成帧率战报与卡顿原因诊断。</div>
+          </div>
+        </div>
 
         <!-- ==================== FEEDBACK ACCOUNT & ONE-CLICK LOG REPORT ==================== -->
         <div class="card feedback-card" id="feedbackCard" style="margin-top:16px">

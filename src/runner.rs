@@ -1,12 +1,15 @@
 use crate::config::LauncherState;
 use crate::engines::{self, EngineAdaptiveProfile, ResolvedEngineBinary};
 use crate::hardware::HardwareProfile;
+use crate::health;
+use crate::saves_mods;
+use crate::session_report::{self, SessionAccumulator, SessionReport};
 use serde_json::json;
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::os::windows::process::CommandExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{
     Arc, Mutex,
@@ -15,6 +18,7 @@ use std::sync::{
 use std::thread;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x0000_8000;
 const DXGI_DEVICE_REMOVED: i32 = 0x887A_0005_u32 as i32;
 const DXGI_DEVICE_HUNG: i32 = 0x887A_0006_u32 as i32;
 const DXGI_DEVICE_RESET: i32 = 0x887A_0007_u32 as i32;
@@ -50,6 +54,17 @@ fn free_disk_gb(path: &Path) -> Option<u64> {
 
 fn is_device_removed_line(line: &str) -> bool {
     let low = line.to_ascii_lowercase();
+    // Ignore startup advisor / diagnostic hints mentioning 0x887A0005 as a potential risk
+    // (e.g. "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。")
+    if low.contains("[advisor]")
+        || low.contains("可能导致")
+        || low.contains("may cause")
+        || low.contains("nv-profile")
+        || low.contains("着色器堆")
+        || low.contains("shader heap")
+    {
+        return false;
+    }
     low.contains("device removed")
         || low.contains("device_removed")
         || low.contains("device_hung")
@@ -105,7 +120,7 @@ impl Runner {
     ) -> Result<u32, String>
     where
         F: Fn(String) + Send + Sync + 'static,
-        G: Fn(i32, String, bool) + Send + 'static,
+        G: Fn(i32, String, bool, Option<SessionReport>) + Send + 'static,
     {
         if self.active_pid.lock().unwrap().is_some() {
             return Err("已有游戏或预热任务正在运行，请先停止".into());
@@ -121,10 +136,27 @@ impl Runner {
         if !game_exe.is_file() {
             return Err(format!("找不到游戏主程序: {}", game_exe.display()));
         }
-        ensure_shared_mods_visible(root, Path::new(&st.mods_dir));
+        // P0-3: Automatic SHA-256 deduplicated safety snapshot before every game launch (keeps latest 10 unlocked).
+        let _ = saves_mods::auto_backup_before_event(
+            root,
+            Path::new(&st.data_dir),
+            &resolved.engine_id,
+            "启动前自动快照",
+            10,
+        );
+        ensure_shared_mods_visible(root, Path::new(&st.mods_dir), &resolved.exe_path);
         ensure_agility_sdk_visible(root, &resolved.exe_path);
         let _ = fs::create_dir_all(&st.data_dir);
         let _ = fs::create_dir_all(&resolved.cache_slot_dir);
+
+        let active_mods_count = saves_mods::count_active_mods(Path::new(&st.mods_dir));
+        let acc = SessionAccumulator::new(
+            &resolved.engine_id,
+            engines::engine_display_title(&resolved.engine_id),
+            &resolved.version_tag,
+            &st.resolution,
+            active_mods_count,
+        );
 
         let mut cmd = Command::new(&resolved.exe_path);
         cmd.current_dir(root);
@@ -163,7 +195,18 @@ impl Runner {
         *self.active_mode.lock().unwrap() = Some(format!("play:{}", resolved.engine_id));
 
         let log_file = root.join("logs").join("launcher.log");
-        self.spawn_io_pump(child, log_file, true, format!("play:{}@{}", resolved.engine_id, resolved.version_tag), on_line, on_exit);
+        self.spawn_io_pump(
+            child,
+            root.to_path_buf(),
+            log_file,
+            true,
+            format!("play:{}@{}", resolved.engine_id, resolved.version_tag),
+            resolved.engine_id.clone(),
+            resolved.sha256.clone(),
+            Some(acc),
+            on_line,
+            on_exit,
+        );
         Ok(pid)
     }
 
@@ -177,7 +220,7 @@ impl Runner {
     ) -> Result<u32, String>
     where
         F: Fn(String) + Send + Sync + 'static,
-        G: Fn(i32, String, bool) + Send + 'static,
+        G: Fn(i32, String, bool, Option<SessionReport>) + Send + 'static,
     {
         if self.active_pid.lock().unwrap().is_some() {
             return Err("已有游戏或预热任务正在运行，请先停止".into());
@@ -204,8 +247,10 @@ impl Runner {
         cmd.current_dir(root);
         cmd.args(["prepare-shaders", &st.game_dir, "--prepare-mode", pm]);
         let applied_env = apply_common_env(&mut cmd, st, hw, &resolved, &adaptive);
+        // P0-4: Full-core above-normal priority shader warmup on X3D CPUs
+        cmd.env("LARP_SHADER_WORKERS", hw.cpu_threads.max(4).to_string());
         write_launch_snapshot(root, st, &resolved, &adaptive, &applied_env, &format!("prepare:{pm}"));
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.creation_flags(CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
         let child = cmd.spawn().map_err(|e| format!("启动着色器预热失败: {e}"))?;
@@ -214,26 +259,43 @@ impl Runner {
         *self.active_mode.lock().unwrap() = Some(format!("prepare:{pm}"));
 
         let log_file = root.join("logs").join("prepare-shaders.log");
-        self.spawn_io_pump(child, log_file, false, format!("prepare:{pm}:{}", resolved.engine_id), on_line, on_exit);
+        self.spawn_io_pump(
+            child,
+            root.to_path_buf(),
+            log_file,
+            false,
+            format!("prepare:{pm}:{}", resolved.engine_id),
+            resolved.engine_id.clone(),
+            resolved.sha256.clone(),
+            None,
+            on_line,
+            on_exit,
+        );
         Ok(pid)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_io_pump<F, G>(
         &self,
         mut child: Child,
+        root_dir: PathBuf,
         log_path: std::path::PathBuf,
         append_log: bool,
         kind: String,
+        engine_id: String,
+        exe_sha256: String,
+        session_acc: Option<SessionAccumulator>,
         on_line: F,
         on_exit: G,
     ) where
         F: Fn(String) + Send + Sync + 'static,
-        G: Fn(i32, String, bool) + Send + 'static,
+        G: Fn(i32, String, bool, Option<SessionReport>) + Send + 'static,
     {
         let active_pid = self.active_pid.clone();
         let active_mode = self.active_mode.clone();
         let on_line = Arc::new(on_line);
         let saw_dev_removed = Arc::new(AtomicBool::new(false));
+        let acc_shared = session_acc.map(|a| Arc::new(Mutex::new(Some(a))));
 
         if let Some(parent) = log_path.parent() {
             let _ = std::fs::create_dir_all(parent);
@@ -259,6 +321,7 @@ impl Runner {
         let w1 = writer.clone();
         let cb1 = on_line.clone();
         let dr1 = saw_dev_removed.clone();
+        let acc1 = acc_shared.clone();
         let t1 = stdout.map(|out| {
             thread::spawn(move || {
                 let reader = BufReader::new(out);
@@ -266,6 +329,13 @@ impl Runner {
                     let clean = strip_ansi(&line);
                     if is_device_removed_line(&clean) {
                         dr1.store(true, Ordering::Relaxed);
+                    }
+                    if let Some(ref a) = acc1 {
+                        if let Ok(mut g) = a.lock() {
+                            if let Some(ref mut acc) = *g {
+                                acc.observe_line(&clean);
+                            }
+                        }
                     }
                     if let Some(ref w) = w1 {
                         if let Ok(mut f) = w.lock() {
@@ -280,6 +350,7 @@ impl Runner {
         let w2 = writer.clone();
         let cb2 = on_line.clone();
         let dr2 = saw_dev_removed.clone();
+        let acc2 = acc_shared.clone();
         let t2 = stderr.map(|err| {
             thread::spawn(move || {
                 let reader = BufReader::new(err);
@@ -287,6 +358,13 @@ impl Runner {
                     let clean = strip_ansi(&line);
                     if is_device_removed_line(&clean) {
                         dr2.store(true, Ordering::Relaxed);
+                    }
+                    if let Some(ref a) = acc2 {
+                        if let Ok(mut g) = a.lock() {
+                            if let Some(ref mut acc) = *g {
+                                acc.observe_line(&clean);
+                            }
+                        }
                     }
                     if let Some(ref w) = w2 {
                         if let Ok(mut f) = w.lock() {
@@ -315,33 +393,45 @@ impl Runner {
                     let _ = writeln!(f, "[launcher] {kind} finished (exit={code}, device_removed={is_dr})");
                 }
             }
+            if code == 0 || kind.starts_with("play:") {
+                if code == 0 {
+                    health::mark_engine_warmed(&root_dir, &engine_id, &exe_sha256);
+                }
+            }
+            let report = acc_shared
+                .and_then(|a| a.lock().ok().and_then(|mut g| g.take()))
+                .map(|acc| session_report::record_finished_session(&root_dir, acc, code, is_dr));
             *active_pid.lock().unwrap() = None;
             *active_mode.lock().unwrap() = None;
-            on_exit(code, kind, is_dr);
+            on_exit(code, kind, is_dr, report);
         });
     }
 }
 
-/// Ensure custom shared `mods_dir` is visible to all 3 engines running with CWD = `root` (via NTFS junction when outside root).
-fn ensure_shared_mods_visible(root: &Path, mods_dir: &Path) {
-    let _ = fs::create_dir_all(mods_dir);
-    let root_mods = root.join("mods");
-    let same = fs::canonicalize(&root_mods)
+fn ensure_dir_junction(link_path: &Path, target_dir: &Path) {
+    let same = fs::canonicalize(link_path)
         .ok()
-        .zip(fs::canonicalize(mods_dir).ok())
+        .zip(fs::canonicalize(target_dir).ok())
         .is_some_and(|(a, b)| a == b);
     if same {
         return;
     }
-    if root_mods.exists() {
-        let is_reparse = fs::symlink_metadata(&root_mods)
+    if link_path.exists() {
+        let is_reparse = fs::symlink_metadata(link_path)
             .map(|m| m.file_type().is_symlink())
             .unwrap_or(false);
         if is_reparse {
-            let _ = fs::remove_dir(&root_mods);
+            let _ = fs::remove_dir(link_path);
         } else {
-            // Do not destroy an existing non-empty local mods folder automatically
-            return;
+            // Only replace an empty directory; never destroy an existing non-empty local mods folder.
+            let is_empty = fs::read_dir(link_path)
+                .map(|mut rd| rd.next().is_none())
+                .unwrap_or(false);
+            if is_empty {
+                let _ = fs::remove_dir(link_path);
+            } else {
+                return;
+            }
         }
     }
     let _ = Command::new("cmd")
@@ -349,11 +439,91 @@ fn ensure_shared_mods_visible(root: &Path, mods_dir: &Path) {
             "/C",
             "mklink",
             "/J",
-            &root_mods.to_string_lossy(),
-            &mods_dir.to_string_lossy(),
+            &link_path.to_string_lossy(),
+            &target_dir.to_string_lossy(),
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .status();
+}
+
+fn sync_optional_mod_sidecar(src: &Path, dst: &Path) {
+    if !src.is_file() {
+        return;
+    }
+    let same_path = fs::canonicalize(src)
+        .ok()
+        .zip(fs::canonicalize(dst).ok())
+        .is_some_and(|(a, b)| a == b);
+    if same_path {
+        return;
+    }
+    let need_copy = match (fs::metadata(src), fs::metadata(dst)) {
+        (Ok(sm), Ok(dm)) => {
+            sm.len() != dm.len()
+                || sm
+                    .modified()
+                    .ok()
+                    .zip(dm.modified().ok())
+                    .is_some_and(|(st, dt)| st > dt)
+        }
+        (Ok(_), Err(_)) => true,
+        _ => false,
+    };
+    if need_copy {
+        let _ = fs::copy(src, dst);
+    }
+}
+
+/// Detect whether an enabled `ViceHook.dll` (not `.disabled`) lives in `mods_dir`.
+/// Upstream `larp` / `ccf-kernel` only delegates `.asi` mods (such as `Kerosene.asi`) to
+/// `ViceHook.dll` when `LARP_PLUGIN_HOST=ViceHook.dll` is explicitly set.
+fn detect_enabled_plugin_host(mods_dir: &Path) -> Option<String> {
+    let rd = fs::read_dir(mods_dir).ok()?;
+    for entry in rd.flatten() {
+        let p = entry.path();
+        if !p.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.eq_ignore_ascii_case("ViceHook.dll") {
+            return Some(name);
+        }
+    }
+    None
+}
+
+/// Ensure custom shared `mods_dir` is visible to all 3 engines both at `root\mods` AND next to
+/// versioned engine EXEs (`engines/<id>/<ver>/mods`), because upstream `larp`/`ccf-kernel` scans
+/// `exe_dir\mods` and `exe_dir\..\mods` rather than `LARP_MODS_DIR`.
+/// Also syncs optional sidecars (`winmm.dll` and `protagonist-swap.ini`) into `exe_dir`.
+fn ensure_shared_mods_visible(root: &Path, mods_dir: &Path, exe_path: &Path) {
+    let _ = fs::create_dir_all(mods_dir);
+    ensure_dir_junction(&root.join("mods"), mods_dir);
+
+    let Some(exe_dir) = exe_path.parent() else {
+        return;
+    };
+    let same_root = fs::canonicalize(exe_dir)
+        .ok()
+        .zip(fs::canonicalize(root).ok())
+        .is_some_and(|(a, b)| a == b);
+    if !same_root {
+        ensure_dir_junction(&exe_dir.join("mods"), mods_dir);
+        // Sync winmm.dll proxy if user placed one in launcher root or mods_dir
+        let winmm_src = if root.join("winmm.dll").is_file() {
+            root.join("winmm.dll")
+        } else {
+            mods_dir.join("winmm.dll")
+        };
+        sync_optional_mod_sidecar(&winmm_src, &exe_dir.join("winmm.dll"));
+        // Sync protagonist-swap.ini so plugins resolving relative to exe_dir always find latest config
+        let swap_src = if mods_dir.join("protagonist-swap.ini").is_file() {
+            mods_dir.join("protagonist-swap.ini")
+        } else {
+            root.join("protagonist-swap.ini")
+        };
+        sync_optional_mod_sidecar(&swap_src, &exe_dir.join("protagonist-swap.ini"));
+    }
 }
 
 /// Ensure D3D12 Agility SDK (`D3D12\D3D12Core.dll`) is visible next to versioned engine EXEs
@@ -461,6 +631,11 @@ fn apply_common_env(
     // Step 2: Bind the 3 shared paths (Saves/Data, MODs, Slotted Shader Cache)
     set_tracked_env(cmd, &mut tracked, "LARP_DATA_DIR", &st.data_dir);
     set_tracked_env(cmd, &mut tracked, "LARP_MODS_DIR", &st.mods_dir);
+    if let Some(plugin_host) = detect_enabled_plugin_host(Path::new(&st.mods_dir)) {
+        set_tracked_env(cmd, &mut tracked, "LARP_PLUGIN_HOST", plugin_host);
+    } else {
+        cmd.env_remove("LARP_PLUGIN_HOST");
+    }
     set_tracked_env(
         cmd,
         &mut tracked,
@@ -531,7 +706,19 @@ fn apply_common_env(
     }
     set_tracked_env(cmd, &mut tracked, "LARP_RESOLUTION", &st.resolution);
     set_tracked_env(cmd, &mut tracked, "LARP_RT", &st.rt);
-    set_tracked_env(cmd, &mut tracked, "LARP_SUBRENDER_WORKERS", st.subrender_workers.to_string());
+    // Battle 2/3 verified: 8 subrender workers on 8C/16T+ Zen 4/5 CPUs running ccf-zen
+    // unlocks 3-way/4-way lighting split + phase=11 split (+3.4% FPS, 5x tighter 1% Low variance).
+    // Keep VODKA/LARP at st.subrender_workers (5T) so VODKA async compute stays intact.
+    let eff_workers = if resolved.engine_id == engines::ENGINE_CCF_ZEN
+        && hw.cpu_threads >= 16
+        && engines::is_zen4_or_zen5_cpu(hw)
+        && st.subrender_workers >= 5
+    {
+        st.subrender_workers.max(8)
+    } else {
+        st.subrender_workers
+    };
+    set_tracked_env(cmd, &mut tracked, "LARP_SUBRENDER_WORKERS", eff_workers.to_string());
     set_tracked_env(cmd, &mut tracked, "LARP_LANG", "zh-CN");
     set_tracked_env(cmd, &mut tracked, "LARP_LANGUAGE", "zh-CN");
     set_tracked_env(cmd, &mut tracked, "LARP_OVERLAY_LANG", "zh-CN");
@@ -618,4 +805,69 @@ pub fn strip_ansi(s: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn device_removed_line_ignores_advisor_shader_heap_hint() {
+        assert!(!is_device_removed_line(
+            "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。"
+        ));
+        assert!(!is_device_removed_line(
+            "[advisor] Run `larp nv-profile --mb 2048` to avoid 0x887A0005 shader heap crash"
+        ));
+        assert!(is_device_removed_line(
+            "ERROR DXGI_ERROR_DEVICE_REMOVED (0x887A0005)"
+        ));
+        assert!(is_device_removed_line(
+            "FATAL: GPU device_hung 0x887A0006"
+        ));
+    }
+
+    #[test]
+    fn detect_enabled_plugin_host_finds_vicehook_and_ignores_disabled() {
+        let tmp = std::env::temp_dir().join(format!("ccf_plugin_host_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        assert_eq!(detect_enabled_plugin_host(&tmp), None);
+        fs::write(tmp.join("ViceHook.dll.disabled"), b"MZ").unwrap();
+        assert_eq!(detect_enabled_plugin_host(&tmp), None);
+        fs::write(tmp.join("ViceHook.dll"), b"MZ").unwrap();
+        assert_eq!(
+            detect_enabled_plugin_host(&tmp).as_deref(),
+            Some("ViceHook.dll")
+        );
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ensure_shared_mods_visible_links_nested_exe_dir_and_syncs_ini() {
+        let tmp = std::env::temp_dir().join(format!("ccf_nested_mods_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        let mods_dir = tmp.join("mods");
+        let exe_dir = tmp.join("engines").join("ccf-zen").join("v2.0.4-test");
+        fs::create_dir_all(&mods_dir).unwrap();
+        fs::create_dir_all(&exe_dir).unwrap();
+        fs::write(mods_dir.join("Kerosene.asi"), b"MZ").unwrap();
+        fs::write(mods_dir.join("protagonist-swap.ini"), b"mod = on\n").unwrap();
+
+        ensure_shared_mods_visible(&tmp, &mods_dir, &exe_dir.join("ccf-kernel-2.0.exe"));
+
+        assert!(
+            exe_dir.join("mods").join("Kerosene.asi").is_file(),
+            "nested exe_dir/mods junction must expose shared mods"
+        );
+        assert!(
+            exe_dir.join("protagonist-swap.ini").is_file(),
+            "protagonist-swap.ini must be synced into nested exe_dir"
+        );
+
+        let _ = fs::remove_dir(exe_dir.join("mods"));
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

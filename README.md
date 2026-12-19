@@ -1,52 +1,50 @@
-# 🦸‍♂️ 中国人能飞 2.0（v2.0.3 · 四端口多引擎融合 & 自研 Zen 4/5 原生 2K 无损版）
+# 🦸‍♂️ 中国人能飞 2.0（v2.0.4 · 根治闪烁 · 键鼠丝滑 · PS5 DualSense 增强 · 运行库/DLSS 5 一键补齐 · 双架构 PGO）
 
 专为 PC 玩家打造的 **游戏开源中文极速启动平台**（Rust + WebView2 原生轻量化，GPL-3.0 开源）。
-**v2.0.3** 迎来架构级重做：**N卡 / A卡 / Intel 显卡全系共用同一个下载链接**，一套启动器整合 **自研 Zen 4/5 专属内核（方案 A + 原生中文赛博 F9/F10）**、**VODKA v0.7.7 开源移植**、**LARP v0.6 开源移植** 以及 **PengVIn Linux 专属独立端口**，三大 Windows 引擎**共享存档 / MOD / 键位，严格隔离着色器缓存槽**，并上线**三维硬件自适应**、**DLSS 5 直观绿标**与**免密码邮箱取名一键日志反馈**。
+**N卡 / A卡 / Intel 显卡全系共用同一个纯净发布包**，一套启动器整合 **自研 Zen 5 / Zen 4 双架构 PGO+Fat-LTO 满血内核（原生中文赛博 F9/F10）**、**VODKA v0.7.7 开源移植**、**LARP v0.6 开源移植** 以及 **PengVIn Linux 专属独立端口**，三大 Windows 引擎**共享存档 / MOD / 键位，严格隔离着色器缓存槽**。
 
 ---
 
-## 📦 立即下载（v2.0.3 纯净正式版 · N/A/Intel 全卡统一）
+## 📦 立即下载（v2.0.4 纯净正式版 · N/A/Intel 全卡统一）
 
-> **100% 纯净封装**：零个人存档、零第三方 MOD 夹带、零历史实验版内核，解压即用，内置完整《使用说明.txt》。
-> - **GitHub 发布页直达**：[v2.0.3 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.3) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
-> - **国内高速下载 — 夸克网盘（`中国人能飞-v2.0.3-完整发布包_20261219.zip` · 415.06 MB）**：https://pan.quark.cn/s/036cea00d315 提取码：`VdLM` （夸克APP口令：`/~95063d5t0U~:/`）
+> **100% 纯净封装**：经自动化洁净审计确认 **0 个人存档、0 第三方 MOD 夹带、0 运行日志、0 邮箱缓存、0 历史实验版内核**，解压即用，内置完整《使用说明.txt》。
+> - **GitHub 发布页直达**：[v2.0.4 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.4) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
 
-| 版本 | 适用平台与显卡 | 开源网直连 | ☁️ 国内高速下载（夸克网盘 · 完整纯净包） |
-|---|---|---|---|
-| **🚀 v2.0.3 正式版（推荐）** | **Windows 10/11 全系 N/A/I 显卡统一单链接**（内置自研 Zen 4/5 + VODKA v0.7.7 + LARP v0.6 + 全套运行库；PengVIn 端口仅在 Linux 点亮） | [v2.0.3 发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.3) · [最新版入口](https://github.com/Seve11en/ChineseCanFly/releases/latest) | [`中国人能飞-v2.0.3-完整发布包_20261219.zip` (415.06 MB)](https://pan.quark.cn/s/036cea00d315) · 提取码：`VdLM` · 口令：`/~95063d5t0U~:/` |
-
-> **下载选包指引**：
-> - **新用户 / 推荐一步到位**：通过上方夸克网盘下载 **`中国人能飞-v2.0.3-完整发布包_20261219.zip`**（415.06 MB，含 `中国人能飞.exe` + 自研 Zen 4/5 最终内核 + VODKA v0.7.7 + LARP v0.6 + D3D12 Agility / DLSS / DLSS 5 / FSR / XeSS / Streamline / SDL3 + 《使用说明.txt》），解压即可直接游玩。
-> - **仅升级启动器外壳**：下载 Release 附件 **`ChineseCanFly-v2.0.3-LauncherOnly.zip`**（6.15 MB）或直接在启动器内点击「检查更新」一键热更新。
-> - **单独获取自研 Zen 4/5 最终内核**：下载 Release 附件 **`ChineseCanFly-v2.0.3-CCFKernel.zip`**（10.47 MB，含 `ccf-kernel-2.0.exe` 方案 A + 自研中文 F9/F10）。
+| 发布包 | 体积 | 适用场景 |
+|---|---|---|
+| **`ChineseCanFly-v2.0.4-Full-AllInOne.zip`** | `438.15 MB` | **新用户推荐一步到位**：含启动器 + Zen 5 / Zen 4 PGO + 通用 AVX2 + VODKA v0.7.7 + LARP v0.6 + 全套运行库与 DLSS 5 + 《使用说明.txt》 |
+| **`ChineseCanFly-v2.0.4-LauncherOnly.zip`** | `6.36 MB` | **仅升级启动器外壳**（或在启动器内点击「检查更新」一键热更新） |
+| **`ChineseCanFly-v2.0.4-RuntimePack.zip`** | `182.85 MB` | **独立基础运行库包**（D3D12 / DLSS / Streamline / FSR / XeSS / SDL3 / locales，供启动器内「一键补齐缺失运行库」自动拉取） |
+| **`ChineseCanFly-v2.0.4-DLSS5-NR.zip`** | `189.02 MB` | **独立 DLSS 5 神经渲染前置包**（`dlss-nr-compat/nvngx_dlssnr.dll`，供启动器内「一键部署 DLSS 5 前置」自动拉取） |
+| **`ChineseCanFly-v2.0.4-CCFKernel-Zen5-PGO.zip`** | `11.44 MB` | **单独获取自研 Zen 5 PGO 内核**（9800X3D / 9950X3D 等专享） |
+| **`ChineseCanFly-v2.0.4-CCFKernel-Zen4-PGO.zip`** | `11.44 MB` | **单独获取自研 Zen 4 PGO 内核**（7800X3D / 7950X3D / 7840H 等专享） |
 
 ---
 
-## ✨ v2.0.3 核心架构与亮点特性
+## 🔥 v2.0.4 核心修复与升级
 
-1. **四端口多引擎隔离融合架构（共享存档/MOD · 分槽隔离缓存）**
-   - **自研 Zen 4/5 专属内核 (`ccf-zen`)**：默认主力，内置 **92 项 Blackwell `sm_120` 无损着色器调优**（阶段六方案 A 双向实测均值提速 **`+0.613 ms`**、P99 再降 **`-0.522 ms`**、D3D12 Debug Layer **0 运行时错误 / 0 处 ID 1047**、真 2K 15/15 无损验收）。
-   - **VODKA v0.7.7（开源完整移植）**：独立隔离 `183` 项配套替换着色器，支持 DLSS 5 神经渲染与全卡运行库自动隔离。
-   - **LARP v0.6（开源完整移植）**：原生编译安全基线，自动分槽防跨版本混缓存崩溃。
-   - **PengVIn（Linux 专属独立端口）**：对接开源 Radicle 仓库（`rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b`），Windows 端保持未点亮锁定防误触，Linux 端自动点亮。
-   - 全部端口支持**一键检查升级 / 选择历史版本 / SHA-256 验签保护**与 **Agility SDK 自动联接**。
+1. **根治树木明暗闪烁与铁丝网/树叶摩尔纹闪烁（无论是否开光追）**
+   - 自研内核集成局部阴影隔离（`LARP_LOCAL_SHADOW_ISOLATION`）与禁用次级负 LOD 偏移，彻底解决树木明暗闪动与铁丝网锯齿闪烁。
+   - 启动器默认切换为实测最优组合 **`LARP_DLSS_PRESET=K` + `LARP_DLSS_REACTIVE=1`** + 清零超分锐化（原生 2K 硬件光追实测高频边缘闪烁再降 **`-29.3%`**、锐化白点毛刺暴降 **`-72.7%`**、进城反涨 **`+4 FPS`** 且 0 管线重编译）。
+   - 已通过真实进城 **D3D12 Debug Layer 0 错误验证**。
 
-2. **原生源码移植：统一自研中文赛博 F9 & F10 界面**
-   - 摒弃外挂 DLL 注入方案，将自研中文赛博 F9/F10 源码级移植进自研内核（零帧率损耗、零帧生成钩子冲突、D3D12 调试层零回归）。
-   - **F9 精简中文 HUD**：大字帧率 + 插帧括号绿字 + 毫秒 + 1%低帧 + 显存占用（GB），重绘 CPU 耗时仅 `0.2 ms`，支持 7 套赛博配色主题。
-   - **F10 中文快捷菜单**：`中国人能飞 快捷设置 // F10`（隐藏实验项，保留 `[画面]` 与 `[操控]` 高频核心项，修改即时生效并自动保存）。
+2. **修复 PC 键鼠操纵丝滑度 & 完整移植 `larp-frontier` PS5 DualSense 手柄增强**
+   - 补齐 `bindings.ini` 驼峰配置解析（`KeyboardDriving` / `VehicleAutoCenter` / `SprintMode` / 飞行键位），实装步行按住 Shift `9 Hz` 自动连点冲刺（`SprintMode = tap`），菜单/载具/飞行零干扰。
+   - 完整移植 `larp-frontier` PS5 DualSense 套件：PS5 原生载具引擎触觉 + R2 自适应限速阻尼档位（`ps5_drive`）、满功率触觉/马达输出（`LARP_DS_FULL_POWER`）、空闲状态防音圈静音修复、385 阶 1.3 kHz Kaiser 抗混叠低通滤波 + `+20 dB` 触觉增益（`gameinput` 192/192 单元测试通过）。
 
-3. **硬件 × 引擎 × 版本 三维自适应 & 真·全量持久化保存**
-   - 自动探测 CPU 架构（Zen 4/5 X3D / Intel 大小核等）、GPU 品牌与显存、DDR 内存频率与显示器刷新率，点击「**一键匹配当前系统**」即刻套用最优安全配置。
-   - 启动前自动清洗 30+ 项历史实验环境变量，杜绝跨内核配置污染；「**保存全部修改**」采用原子落盘与 INI 去重机制确保真实保存。
+3. **新增「缺失运行库一键补齐」与「DLSS 5 前置一键下载/部署」**
+   - 「体检与终端」页与「画质与引擎 → DLSS 5 & HDR10」页全面接入三层兜底一键部署：**离线内置 / 本机目录与 NGX 缓存秒补 → 国内镜像一键下载（实时进度条 + 优先拉取独立 `RuntimePack.zip` / `DLSS5-NR.zip`）→ 本地 `.dll` / `.zip` 校验导入**，全程保护用户存档、MOD 与配置零覆写。
+   - DLSS 5 面板实时检测 `nvngx_dlssnr.dll`、`nvngx_dlss.dll`、NVIDIA 驱动版本（≥610.88 提示）与当前引擎支持状态，非 VODKA 启动项时提供一键切换按钮。
 
-4. **做减法的专业控制台 + DLSS 5 绿标直观反馈**
-   - 移除旧版冗余的「高级引擎 / 加速护盾 / 炸街日志分析」，精炼为 5 大高频核心页签。
-   - DLSS 5 面板未开启时默认亮绿显示「关闭并还原默认」，切换任意档位即刻亮绿高亮；锁帧、插帧、分辨率、光追与键位设置对三大 Windows 引擎统一覆盖生效。
+4. **彻底修复共享 MOD 与 `ViceHook.dll` / `Kerosene.asi` 加载**
+   - 启动任意版本化引擎时自动挂载 NTFS `mods` 目录联接并同步 `winmm.dll` / `protagonist-swap.ini`，检测到启用 `ViceHook.dll` 时自动注入 `LARP_PLUGIN_HOST=ViceHook.dll`。
 
-5. **共享存档 / MOD 管理 + 免密码一键日志反馈闭环**
-   - 全盘自动扫描继承已有存档与 MOD，支持存档快照备份/还原、可视化 MOD 启停、主角换模（`protagonist-swap.ini`）与 PS5 DualSense 自适应扳机调节。
-   - 新增「**邮箱登录取名 & 一键反馈日志**」：玩家仅填自定义 ID 与联系邮箱（无需密码与授权码），即可一键读取自动脱敏后的运行日志、报错摘要与硬件/引擎快照并直发开发者收件箱，或一键复制/导出脱敏排障 ZIP。
+5. **新增 NVIDIA 驱动着色器堆三档自由切换（512 / 1024 / 2048 MiB）与 16 项体检**
+   - 「体检与终端」页常驻 `512M 默认` / `1024M (8G稳)` / `2048M 推荐` 三个选择按钮，一键 UAC 提权覆盖全部三引擎，随时自由切换或还原默认，告别 `0x887A0005` 设备丢失崩溃。
+   - 同步修复 `device_removed=true` 误报与跨会话日志污染。
+
+6. **双架构 PGO + Fat-LTO 内核与 CPU 自动匹配**
+   - 自动识别 Zen 5（`znver5-pgo`）、Zen 4（`znver4-pgo`）与 Intel / 老款无 AVX-512 处理器（通用 AVX2 兜底），配合 8 线程最优录制调度与原生中文赛博 F9/F10。
 
 ---
 
@@ -57,10 +55,13 @@ cargo test
 cargo build --release
 ```
 
-## 🔐 v2.0.3 校验清单（SHA-256）
+## 🔐 v2.0.4 校验清单（SHA-256）
 
 ```text
-e00cab15673a3ca294b320802f857a55094018854aa15f2e6d48ef407f97bcdf  中国人能飞-v2.0.3-完整发布包_20261219.zip
-f354cdbd140f7064ee198f0c65e264f700311f5a348fe5a46f721c8767187d09  ChineseCanFly-v2.0.3-LauncherOnly.zip
-6e09492eac0c962b4a249253f13226fa3788366ccc94fa6dcd177133e545b88d  ChineseCanFly-v2.0.3-CCFKernel.zip
+ea9841ef912138c26d8e724c2fc0b2e212c6a979168d83925cf635d93da30856  ChineseCanFly-v2.0.4-LauncherOnly.zip
+3b1aa66107b4822b734b035f5d283d2d0fefa11ec4e03591c7156cfd2c2ba0c5  ChineseCanFly-v2.0.4-CCFKernel-Zen5-PGO.zip
+99ca51ffdc34c68df98a9dc8e5ef3b7db17e495a23406f4ba43c358b8e11e136  ChineseCanFly-v2.0.4-CCFKernel-Zen4-PGO.zip
+f11dc5c1f646787b7a859b2ed0dabff1abd69e4d42192dc6b0cc78a24ab16e2e  ChineseCanFly-v2.0.4-RuntimePack.zip
+8cab825b0e3a19ded96b2d49047651691845edbe3f0280d3696b8cf52fb8a0b9  ChineseCanFly-v2.0.4-DLSS5-NR.zip
+71385a6bb463d6cbc5f8ee60ea6ce44efddcf1eb4588c387195630726db640cc  ChineseCanFly-v2.0.4-Full-AllInOne.zip
 ```

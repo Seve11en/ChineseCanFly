@@ -8,7 +8,9 @@ mod feedback;
 mod hardware;
 mod health;
 mod runner;
+mod runtime_deploy;
 mod saves_mods;
+mod session_report;
 mod updater;
 
 use crate::bindings::BindingsConfig;
@@ -160,6 +162,10 @@ fn handle_command(
             let active_slot = engines::engine_cache_slot(Path::new(&st.cache_dir), &st.active_engine);
             let has_live_cache = saves_mods::is_valid_shader_cache_dir(&active_slot)
                 || saves_mods::is_valid_shader_cache_dir(Path::new(&st.cache_dir));
+            let warmup_needed = active_card
+                .map(|c| health::engine_needs_shader_warmup(&root, &c.id, &c.sha256))
+                .unwrap_or(false);
+            let session_summary = session_report::load_summary(&root);
             Ok(json!({
                 "state": st,
                 "engines": eng_ov,
@@ -172,7 +178,10 @@ fn handle_command(
                 "gpu": gpu,
                 "live_save_files": saves_ov.live_save_files,
                 "live_mod_count": saves_ov.mods.len(),
+                "active_mod_count": saves_ov.active_mod_count,
                 "has_live_cache": has_live_cache,
+                "warmup_needed": warmup_needed,
+                "session_summary": session_summary,
             }))
         }
         "get_engines_overview" => {
@@ -236,6 +245,9 @@ fn handle_command(
             let eid = engines::normalize_engine_id(engine_id);
             engines::ensure_engine_supported_on_host(eid)?;
             let root = root_lock.lock().unwrap().clone();
+            let st_pre = config::load_state(&root, &hw);
+            // P0-3: Verified safety save snapshot before switching/installing engine version (aborts on backup error)
+            saves_mods::auto_backup_before_event(&root, Path::new(&st_pre.data_dir), eid, "换内核前自动快照", 10)?;
 
             let meta = engines::install_engine_version(&root, eid, tag, name, download_url)?;
             let mut st = config::load_state(&root, &hw);
@@ -285,6 +297,8 @@ fn handle_command(
                     "message": format!("【{}】当前已是最新版本 {}", engines::engine_display_title(eid), latest_remote.tag),
                 }));
             }
+            // P0-3: Verified safety save snapshot before engine upgrade (aborts upgrade if backup fails)
+            saves_mods::auto_backup_before_event(&root, Path::new(&st.data_dir), eid, "引擎升级前自动快照", 10)?;
             let meta = engines::install_engine_version(
                 &root,
                 eid,
@@ -495,15 +509,59 @@ fn handle_command(
             let st = config::load_state(&root, &hw);
             let p_line = proxy.clone();
             let p_exit = proxy.clone();
+            let root_for_exit = root.clone();
             let pid = runner.launch_game(
                 &st,
                 &hw,
                 move |line| push_event(&p_line, "log_line", json!({ "line": line })),
-                move |code, kind, dr| {
-                    push_event(&p_exit, "proc_exit", json!({ "code": code, "kind": kind, "device_removed": dr }))
+                move |code, kind, dr, report| {
+                    let summary = session_report::load_summary(&root_for_exit);
+                    push_event(
+                        &p_exit,
+                        "proc_exit",
+                        json!({
+                            "code": code,
+                            "kind": kind,
+                            "device_removed": dr,
+                            "report": report,
+                            "session_summary": summary,
+                        }),
+                    )
                 },
             )?;
             Ok(json!({ "pid": pid }))
+        }
+        "launch_without_mods" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let (cnt, suspend_msg) = saves_mods::suspend_all_mods(&root, Path::new(&st.mods_dir))?;
+            if let Some(sid) = req.args.get("session_id").and_then(|v| v.as_str()) {
+                session_report::dismiss_mod_crash_prompt(&root, sid);
+            }
+            let p_line = proxy.clone();
+            let p_exit = proxy.clone();
+            let root_for_exit = root.clone();
+            let pid = runner.launch_game(
+                &st,
+                &hw,
+                move |line| push_event(&p_line, "log_line", json!({ "line": line })),
+                move |code, kind, dr, report| {
+                    let summary = session_report::load_summary(&root_for_exit);
+                    push_event(
+                        &p_exit,
+                        "proc_exit",
+                        json!({
+                            "code": code,
+                            "kind": kind,
+                            "device_removed": dr,
+                            "report": report,
+                            "session_summary": summary,
+                        }),
+                    )
+                },
+            )?;
+            let saves_ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "pid": pid, "suspended": cnt, "message": suspend_msg, "overview": saves_ov }))
         }
         "prepare_shaders" => {
             let mode = req.args.get("mode").and_then(|v| v.as_str()).unwrap_or("balanced");
@@ -516,8 +574,12 @@ fn handle_command(
                 &hw,
                 mode,
                 move |line| push_event(&p_line, "log_line", json!({ "line": line })),
-                move |code, kind, dr| {
-                    push_event(&p_exit, "proc_exit", json!({ "code": code, "kind": kind, "device_removed": dr }))
+                move |code, kind, dr, _report| {
+                    push_event(
+                        &p_exit,
+                        "proc_exit",
+                        json!({ "code": code, "kind": kind, "device_removed": dr, "warmup_done": code == 0 }),
+                    )
                 },
             )?;
             Ok(json!({ "pid": pid }))
@@ -657,6 +719,27 @@ fn handle_command(
             let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "overview": ov }))
         }
+        "toggle_save_lock" => {
+            let name = req.args.get("name").and_then(|v| v.as_str()).ok_or("缺少 name")?;
+            let locked = req.args.get("locked").and_then(|v| v.as_bool()).ok_or("缺少 locked")?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            saves_mods::toggle_save_lock(&root, name, locked)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({
+                "overview": ov,
+                "message": if locked { format!("已锁定章节快照 {name}（📌 防覆写/防误删）") } else { format!("已解锁快照 {name}") }
+            }))
+        }
+        "rename_save_backup" => {
+            let name = req.args.get("name").and_then(|v| v.as_str()).ok_or("缺少 name")?;
+            let label = req.args.get("label").and_then(|v| v.as_str()).unwrap_or("");
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            saves_mods::rename_save_backup(&root, name, label)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "overview": ov, "message": "已更新章节备注" }))
+        }
         "toggle_mod" => {
             let file_name = req.args.get("file_name").and_then(|v| v.as_str()).ok_or("缺少 file_name")?;
             let enable = req.args.get("enable").and_then(|v| v.as_bool()).ok_or("缺少 enable")?;
@@ -665,6 +748,39 @@ fn handle_command(
             saves_mods::toggle_mod(Path::new(&st.mods_dir), file_name, enable)?;
             let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
             Ok(json!({ "overview": ov }))
+        }
+        "suspend_all_mods" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let (cnt, msg) = saves_mods::suspend_all_mods(&root, Path::new(&st.mods_dir))?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "count": cnt, "message": msg, "overview": ov }))
+        }
+        "restore_suspended_mods" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let (cnt, msg) = saves_mods::restore_suspended_mods(&root, Path::new(&st.mods_dir))?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "count": cnt, "message": msg, "overview": ov }))
+        }
+        "install_community_mod" => {
+            let repo = req.args.get("repo").and_then(|v| v.as_str()).ok_or("缺少 repo")?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let msg = saves_mods::install_github_mod(Path::new(&st.mods_dir), repo)?;
+            let ov = saves_mods::load_overview(&root, Path::new(&st.data_dir), Path::new(&st.mods_dir));
+            Ok(json!({ "message": msg, "overview": ov }))
+        }
+        "get_session_history" => {
+            let root = root_lock.lock().unwrap().clone();
+            let summary = session_report::load_summary(&root);
+            Ok(serde_json::to_value(summary).map_err(|e| e.to_string())?)
+        }
+        "dismiss_mod_crash" => {
+            let session_id = req.args.get("session_id").and_then(|v| v.as_str()).unwrap_or("");
+            let root = root_lock.lock().unwrap().clone();
+            session_report::dismiss_mod_crash_prompt(&root, session_id);
+            Ok(json!({ "ok": true }))
         }
         "save_protagonist_swap" => {
             let cfg: ProtagonistSwapCfg = serde_json::from_value(
@@ -680,15 +796,180 @@ fn handle_command(
         "run_health" => {
             let root = root_lock.lock().unwrap().clone();
             let st = config::load_state(&root, &hw);
-            let report = health::run_health_check(&root, Path::new(&st.cache_dir), &hw);
+            let report = health::run_health_check_ex(&root, Path::new(&st.cache_dir), Path::new(&st.game_dir), &hw);
             Ok(serde_json::to_value(report).map_err(|e| e.to_string())?)
         }
         "set_ultimate_power" => {
             let msg = health::set_ultimate_power_plan()?;
             let root = root_lock.lock().unwrap().clone();
             let st = config::load_state(&root, &hw);
-            let report = health::run_health_check(&root, Path::new(&st.cache_dir), &hw);
+            let report = health::run_health_check_ex(&root, Path::new(&st.cache_dir), Path::new(&st.game_dir), &hw);
             Ok(json!({ "message": msg, "report": report }))
+        }
+        "disable_gamedvr" => {
+            let msg = health::disable_game_dvr()?;
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let report = health::run_health_check_ex(&root, Path::new(&st.cache_dir), Path::new(&st.game_dir), &hw);
+            Ok(json!({ "message": msg, "report": report }))
+        }
+        "fix_nv_shader_heap" => {
+            let root = root_lock.lock().unwrap().clone();
+            let mb = req.args.get("mb").and_then(|v| v.as_u64()).unwrap_or(2048) as u32;
+            let msg = health::set_nv_shader_heap(&root, mb)?;
+            let st = config::load_state(&root, &hw);
+            let report = health::run_health_check_ex(&root, Path::new(&st.cache_dir), Path::new(&st.game_dir), &hw);
+            Ok(json!({ "message": msg, "report": report }))
+        }
+        "get_runtime_overview" => {
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            let supports_dlss5 = eng_ov
+                .engines
+                .iter()
+                .find(|e| e.id == st.active_engine)
+                .is_some_and(|e| e.supports_dlss5);
+            let ov = runtime_deploy::inspect_runtime_overview(
+                &root,
+                &hw,
+                &st.active_engine,
+                supports_dlss5,
+            );
+            Ok(serde_json::to_value(ov).map_err(|e| e.to_string())?)
+        }
+        "deploy_runtime" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再补齐或部署运行库".into());
+            }
+            let target = req
+                .args
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("all_missing");
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            let supports_dlss5 = eng_ov
+                .engines
+                .iter()
+                .find(|e| e.id == st.active_engine)
+                .is_some_and(|e| e.supports_dlss5);
+            let p_prog = proxy.clone();
+            let outcome = runtime_deploy::deploy_runtime_one_click(
+                &root,
+                Path::new(&st.game_dir),
+                &hw,
+                &st.active_engine,
+                supports_dlss5,
+                target,
+                move |prog| {
+                    push_event(
+                        &p_prog,
+                        "runtime_progress",
+                        serde_json::to_value(prog).unwrap_or_else(|_| json!({})),
+                    );
+                },
+            )?;
+            let fresh = config::load_state(&root, &hw);
+            let report = health::run_health_check_ex(
+                &root,
+                Path::new(&fresh.cache_dir),
+                Path::new(&fresh.game_dir),
+                &hw,
+            );
+            Ok(json!({
+                "message": outcome.message,
+                "source": outcome.source,
+                "deployed_items": outcome.deployed_items,
+                "overview": outcome.overview,
+                "state": fresh,
+                "report": report,
+            }))
+        }
+        "pick_runtime_file" => {
+            let title = req
+                .args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("选择运行库压缩包 (.zip) 或 DLL 文件（如 nvngx_dlssnr.dll）");
+            let picked = rfd::FileDialog::new()
+                .set_title(title)
+                .add_filter("运行库压缩包或 DLL", &["zip", "dll"])
+                .pick_file();
+            Ok(json!({ "path": picked.map(|p| p.to_string_lossy().to_string()) }))
+        }
+        "import_runtime_local" => {
+            if runner.status().0 {
+                return Err("请先停止运行中的游戏再导入运行库".into());
+            }
+            let path = req
+                .args
+                .get("path")
+                .and_then(|v| v.as_str())
+                .ok_or("缺少 path 参数")?;
+            let target = req
+                .args
+                .get("target")
+                .and_then(|v| v.as_str())
+                .unwrap_or("all");
+            let root = root_lock.lock().unwrap().clone();
+            let st = config::load_state(&root, &hw);
+            let eng_ov = engines::build_engines_overview(
+                &root,
+                Path::new(&st.cache_dir),
+                &st.active_engine,
+                &st.engine_versions,
+                &hw,
+            );
+            let supports_dlss5 = eng_ov
+                .engines
+                .iter()
+                .find(|e| e.id == st.active_engine)
+                .is_some_and(|e| e.supports_dlss5);
+            let p_prog = proxy.clone();
+            let outcome = runtime_deploy::import_local_runtime_file(
+                &root,
+                &hw,
+                &st.active_engine,
+                supports_dlss5,
+                Path::new(path),
+                target,
+                move |prog| {
+                    push_event(
+                        &p_prog,
+                        "runtime_progress",
+                        serde_json::to_value(prog).unwrap_or_else(|_| json!({})),
+                    );
+                },
+            )?;
+            let fresh = config::load_state(&root, &hw);
+            let report = health::run_health_check_ex(
+                &root,
+                Path::new(&fresh.cache_dir),
+                Path::new(&fresh.game_dir),
+                &hw,
+            );
+            Ok(json!({
+                "message": outcome.message,
+                "source": outcome.source,
+                "deployed_items": outcome.deployed_items,
+                "overview": outcome.overview,
+                "state": fresh,
+                "report": report,
+            }))
         }
         "get_bindings" => {
             let root = root_lock.lock().unwrap().clone();
@@ -1017,22 +1298,37 @@ mod full_functional_audit {
         }
         println!("[7/10 BINDINGS] all 3 keybind presets + custom save verified");
 
-        // 8. Saves backup / restore / delete + Mod toggle + Protagonist swap
+        // 8. Saves backup / lock / rename / auto-dedup / restore / delete + Mod suspend/restore + Protagonist swap
         let bak_name = saves_mods::create_save_backup(&tmp, &tmp.join("data"), "audit").expect("backup_saves failed");
+        // Dedup: identical save should NOT create a duplicate auto backup
+        let dedup = saves_mods::auto_backup_before_event(&tmp, &tmp.join("data"), engines::ENGINE_CCF_ZEN, "启动前自动快照", 10)
+            .expect("auto_backup dedup failed");
+        assert!(dedup.is_none(), "identical save SHA-256 should deduplicate auto snapshot");
+        // Chapter lock must block deletion until unlocked
+        saves_mods::toggle_save_lock(&tmp, &bak_name, true).expect("lock save failed");
+        assert!(saves_mods::delete_save_backup(&tmp, &bak_name).is_err(), "locked snapshot must refuse deletion");
+        saves_mods::rename_save_backup(&tmp, &bak_name, "第 1 章安全档").expect("rename save failed");
+        let ov_locked = saves_mods::load_overview(&tmp, &tmp.join("data"), &tmp.join("mods"));
+        assert!(ov_locked.backups.iter().any(|b| b.name == bak_name && b.locked && b.label == "第 1 章安全档"));
+        saves_mods::toggle_save_lock(&tmp, &bak_name, false).expect("unlock save failed");
         let restore_msg = saves_mods::restore_save_backup(&tmp, &tmp.join("data"), &bak_name).expect("restore_save failed");
         saves_mods::delete_save_backup(&tmp, &bak_name).expect("delete_save_backup failed");
-        saves_mods::toggle_mod(&tmp.join("mods"), "TestMod.asi", false).expect("disable mod failed");
+        // Mod master suspend / restore preserves exact previously enabled mods
+        let (susp_cnt, _) = saves_mods::suspend_all_mods(&tmp, &tmp.join("mods")).expect("suspend_all_mods failed");
+        assert_eq!(susp_cnt, 1);
         assert!(tmp.join("mods").join("TestMod.asi.disabled").is_file());
-        saves_mods::toggle_mod(&tmp.join("mods"), "TestMod.asi.disabled", true).expect("enable mod failed");
+        let (rest_cnt, _) = saves_mods::restore_suspended_mods(&tmp, &tmp.join("mods")).expect("restore_suspended_mods failed");
+        assert_eq!(rest_cnt, 1);
         assert!(tmp.join("mods").join("TestMod.asi").is_file());
         let mut swap_cfg = saves_mods::load_overview(&tmp, &tmp.join("data"), &tmp.join("mods")).swap_cfg;
         swap_cfg.lucia = "preset_audit".into();
         saves_mods::save_protagonist_swap(&tmp, &tmp.join("mods"), &swap_cfg).expect("save_protagonist_swap failed");
-        println!("[8/10 SAVES+MODS] backup/restore({restore_msg})/delete + mod toggle + protagonist swap verified");
+        println!("[8/10 SAVES+MODS] backup/lock/dedup/restore({restore_msg})/delete + mod master suspend/restore + protagonist swap verified");
 
-        // 9. Health check + diagnostic ZIP export
-        let report = health::run_health_check(&beta_root, Path::new(&beta_st.cache_dir), &hw);
-        assert!(!report.items.is_empty(), "health check returned no items");
+        // 9. Health check (including X3D SMT, GameDVR, Disk type, Pagefile, RTX 40/50 guard) + diagnostic ZIP export
+        let report = health::run_health_check_ex(&beta_root, Path::new(&beta_st.cache_dir), Path::new(&beta_st.game_dir), &hw);
+        assert!(report.items.iter().any(|i| i.id == "gamedvr"), "missing gamedvr health check");
+        assert!(report.items.iter().any(|i| i.id == "pagefile"), "missing pagefile health check");
         let zip_res = diag_export::export_diagnostic_zip(&tmp, &reread, &hw).expect("export_diag_zip failed");
         assert!(Path::new(&zip_res.zip_path).is_file(), "exported diag zip missing");
         println!("[9/10 HEALTH+DIAG] health_items={} diag_zip={} ({} KB, {} entries)", report.items.len(), zip_res.zip_path, zip_res.size_kb, zip_res.entry_count);
