@@ -869,7 +869,7 @@ pub fn run_health_check_ex(root: &Path, cache_dir: &Path, game_dir: &Path, hw: &
         let drv = gpu.as_ref().map(|g| g.driver.as_str()).unwrap_or("");
         let drv_hint = match crate::runtime_deploy::parse_driver_ver(drv) {
             Some(v) if v >= (610, 88) => format!(" · 驱动 {drv} 满足 ≥610.88"),
-            Some(_) => format!(" · 当前驱动 {drv}（开启 DLSS 5 需 ≥610.88 且使用 VODKA 内核）"),
+            Some(_) => format!(" · 当前驱动 {drv}（开启 DLSS 5 需 ≥610.88，自研与 VODKA 内核均已支持）"),
             None => String::new(),
         };
         items.push(HealthCheckItem {

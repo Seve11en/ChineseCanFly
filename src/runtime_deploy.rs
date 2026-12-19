@@ -295,7 +295,7 @@ pub fn inspect_runtime_overview(
     } else if !dlss_ok {
         "已检测到 nvngx_dlssnr.dll，但缺失 dlss\\nvngx_dlss.dll 基础库，点击一键补齐即可".into()
     } else if !active_engine_supports_dlss5 {
-        "DLSS 5 前置文件已全部就绪！当前启动项不使用 DLSS 5，如需体验可一键切至 VODKA 启动项".into()
+        "DLSS 5 前置文件已全部就绪！当前启动项（如 LARP 或旧版内核）未开启 DLSS 5，请切换至自研 CCF 2.0 或 VODKA 启动项".into()
     } else if driver_meets_610_88 == Some(false) {
         format!(
             "前置文件已就绪（当前驱动 {driver_version}，官方建议 ≥610.88 以发挥完整 DLSS 5 神经渲染）"

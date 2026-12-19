@@ -422,7 +422,7 @@ function getDlss5SystemRecommendation() {
   }
   return {
     mode: "rec75",
-    hint: `推荐：75% 流畅预设（${(hw.gpu_name || "RTX").replace("NVIDIA GeForce ", "")} · ${hw.vram_gb}G 显存 + VODKA 支持）`,
+    hint: `推荐：75% 流畅预设（${(hw.gpu_name || "RTX").replace("NVIDIA GeForce ", "")} · ${hw.vram_gb}G 显存 · 当前启动项已原生支持）`,
     toast: `已按本机 ${hw.vram_gb}G 显存与当前启动项自动匹配「75% 流畅预设」！`,
   };
 }
@@ -1421,7 +1421,7 @@ function renderRuntimeOverview(ov) {
     arr.push(
       d.active_engine_supports_dlss5
         ? `<span class="tag tag-ok">✓ 当前启动项支持 DLSS 5</span>`
-        : `<span class="tag tag-warn">! 仅 VODKA 启动项支持 DLSS 5</span>`
+        : `<span class="tag tag-warn">! 仅自研 CCF 2.0 与 VODKA 启动项支持 DLSS 5</span>`
     );
     if (d.driver_version) {
       const drvCls = d.driver_meets_610_88 === false ? "tag-warn" : "tag-ok";

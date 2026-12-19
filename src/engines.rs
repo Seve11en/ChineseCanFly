@@ -59,15 +59,15 @@ pub fn ensure_engine_supported_on_host(engine_id: &str) -> Result<(), String> {
 
 pub const CCF_V204_ZNVER5_PGO_TAG: &str = "ccf2-v204-znver5-pgo-20261219";
 pub const CCF_V204_ZNVER5_PGO_SHA256: &str =
-    "A8C96D8D9468530C0B0CC37A38AA5A4D4D76C0462D953F72C792AEC9AB367C8C";
+    "4FE509D8A5F8CCD0FCCC0C93E43F3A18CD264ACDF427FA6F862730691A936B5D";
 
 pub const CCF_V204_ZNVER4_PGO_TAG: &str = "ccf2-v204-znver4-pgo-20261219";
 pub const CCF_V204_ZNVER4_PGO_SHA256: &str =
-    "CBB758B1B0B27D33E861D3268AE15F9DE7C052B5136A4B9B925A0DF420219F23";
+    "1060A8A155FE54F08C9888DD51D5E9AB3AFD1D0AEB617EBAA65EF351002D3A6B";
 
 pub const CCF_STAGE6_UI_TAG: &str = "ccf2-stage6-ui-unified-20261219";
 pub const CCF_STAGE6_UI_SHA256: &str =
-    "461D7DCE1C1667D22E18604A6F59C428BDEEA79029135C3ACAEF5C64BC662758";
+    "6845C5BF7BE4E937EFD0921B3DA3B8455F51FE26AB16033D62BD531363F18643";
 
 pub const CCF_STAGE5_FINAL_TAG: &str = "ccf2-stage5-final-verified-20261219";
 pub const CCF_STAGE5_FINAL_SHA256: &str =
@@ -602,21 +602,25 @@ pub fn build_adaptive_engine_profile(
                     "原生 2K 无损·零运行时错误".into()
                 },
             ]);
+            let ccf_has_dlss5 = version_tag != CCF_STAGE5_FINAL_TAG && is_nv_gpu;
             let rec = if hw.vram_gb >= 12 { "native_rampage" } else { hw.rec_preset_id.as_str() };
             let label = if version_tag == CCF_V204_ZNVER5_PGO_TAG {
-                "Zen 5 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+                "Zen 5 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 原生 DLSS 5 · 防闪烁 · 中文 F9/F10)".to_string()
             } else if version_tag == CCF_V204_ZNVER4_PGO_TAG {
-                "Zen 4 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 防闪烁 · 中文 F9/F10)".to_string()
+                "Zen 4 × CCF 2.0 v2.0.0 (PGO+Fat-LTO · 原生 DLSS 5 · 防闪烁 · 中文 F9/F10)".to_string()
             } else if version_tag == CCF_STAGE6_UI_TAG {
-                "Zen 4/5 × CCF 2.0 方案A + 自研中文 F9/F10 (ed26574 · 通用 AVX2)".to_string()
+                "通用 AVX2 × CCF 2.0 v2.0.0 (PGO · 原生 DLSS 5 · 防闪烁 · 中文 F9/F10)".to_string()
             } else {
                 "Zen 4/5 × CCF 2.0 阶段六方案A (5383fc7 · sm_120 无损调优)".to_string()
             };
+            if ccf_has_dlss5 {
+                tags.push("原生支持 DLSS 5 神经渲染".into());
+            }
             (
                 label,
-                format!("已按 {short_cpu} + {short_gpu} × 自研 Zen 4/5 ({ver_disp}) 三维自适应：已启用防树木/铁丝网闪烁修复、DLSS Preset K + Reactive、92 项 sm_120 无损调优与自研中文 F9/F10"),
+                format!("已按 {short_cpu} + {short_gpu} × 自研内核 ({ver_disp}) 三维自适应：已启用原生 DLSS 5、防树木/铁丝网闪烁修复、DLSS Preset K + Reactive、92 项 sm_120 无损调优与自研中文 F9/F10"),
                 rec.to_string(),
-                false,
+                ccf_has_dlss5,
                 false,
             )
         }
@@ -864,7 +868,7 @@ pub fn auto_seed_local_ccf_binaries(root: &Path) {
     let candidates: &[(&str, &str, &str, &[&str])] = &[
         (
             CCF_V204_ZNVER5_PGO_TAG,
-            "CCF 2.0 v2.0.0 Zen 5 PGO+Fat-LTO（防闪烁 + 键鼠丝滑 + PS5 DualSense · 9800X3D/9950X3D 专享）",
+            "CCF 2.0 v2.0.0 Zen 5 PGO+Fat-LTO（原生 DLSS 5 + 防闪烁 + 键鼠丝滑 + PS5 DualSense · 9800X3D/9950X3D）",
             CCF_V204_ZNVER5_PGO_SHA256,
             &[
                 r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver5-pgo.exe",
@@ -872,7 +876,7 @@ pub fn auto_seed_local_ccf_binaries(root: &Path) {
         ),
         (
             CCF_V204_ZNVER4_PGO_TAG,
-            "CCF 2.0 v2.0.0 Zen 4 PGO+Fat-LTO（防闪烁 + 键鼠丝滑 + PS5 DualSense · 7800X3D/7840H 专享）",
+            "CCF 2.0 v2.0.0 Zen 4 PGO+Fat-LTO（原生 DLSS 5 + 防闪烁 + 键鼠丝滑 + PS5 DualSense · 7800X3D/7840H）",
             CCF_V204_ZNVER4_PGO_SHA256,
             &[
                 r"F:\GTA6pc进度\07_LMB终极版实测\bench_v2_verify\sealed_battle3_x3d_rtx_pgo_20261219\ccf-kernel-2.0-znver4-pgo.exe",
@@ -880,7 +884,7 @@ pub fn auto_seed_local_ccf_binaries(root: &Path) {
         ),
         (
             CCF_STAGE6_UI_TAG,
-            "CCF 2.0 方案A + 自研中文F9/F10 (ed26574 · 通用 AVX2 兼容)",
+            "CCF 2.0 v2.0.0 通用 AVX2 PGO（原生 DLSS 5 + 防闪烁 + 键鼠丝滑 + PS5 DualSense · Intel/Zen 3 通用）",
             CCF_STAGE6_UI_SHA256,
             &[
                 r"F:\GTA6pc进度\04_开发源码仓库\ccf-kernel-2.0\target\release\larp.exe",
@@ -2096,9 +2100,17 @@ mod tests {
         assert!(!ccf_s5.managed_env.contains_key("LARP_SHADER_TUNE_JSON"), "Plan A must leave LARP_SHADER_TUNE_JSON unset so built-in 92-entry sm_120 table activates");
         assert!(!ccf_s5.supports_dlss5);
 
+        let ccf_z5 = build_adaptive_engine_profile(&hw, ENGINE_CCF_ZEN, CCF_V204_ZNVER5_PGO_TAG, None);
+        assert_eq!(ccf_z5.supports_dlss5, hw.gpu_vendor == "nvidia");
+        let ccf_z4 = build_adaptive_engine_profile(&hw, ENGINE_CCF_ZEN, CCF_V204_ZNVER4_PGO_TAG, None);
+        assert_eq!(ccf_z4.supports_dlss5, hw.gpu_vendor == "nvidia");
+        let ccf_v3 = build_adaptive_engine_profile(&hw, ENGINE_CCF_ZEN, CCF_STAGE6_UI_TAG, None);
+        assert_eq!(ccf_v3.supports_dlss5, hw.gpu_vendor == "nvidia");
+
         let ccf_future = build_adaptive_engine_profile(&hw, ENGINE_CCF_ZEN, "v2.1.0", None);
         assert_eq!(ccf_future.version_family, "ccf-s5-plana", "future CCF releases must inherit Plan A sm_120 tuning");
         assert!(!ccf_future.managed_env.contains_key("LARP_SHADER_TUNE_JSON"));
+        assert_eq!(ccf_future.supports_dlss5, hw.gpu_vendor == "nvidia");
 
         let ccf_p0 = build_adaptive_engine_profile(&hw, ENGINE_CCF_ZEN, CCF_P0_STABLE_TAG, None);
         assert_eq!(ccf_p0.version_family, "ccf-p0-stable");
