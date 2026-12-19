@@ -8,6 +8,7 @@
 ## 📦 立即下载（v2.0.0 纯净正式版 · N/A/Intel 全卡统一）
 
 > **100% 纯净封装**：经自动化 CRC32 与洁净审计确认 **0 个人存档、0 第三方 MOD 夹带、0 运行日志、0 邮箱缓存、0 历史实验版内核**，解压即用，内置完整《使用说明.txt》。
+> - **☁️ 夸克网盘国内高速下载（推荐，439.05 MB 完整纯净整合包）**：https://pan.quark.cn/s/6dcb67785e4d · 提取码：`AqWb`（夸克 APP 口令：`/~12a33d6uGs~:/`）
 > - **GitHub 发布页直达**：[v2.0.0 正式版发布页](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
 
 | 发布包 | 体积 | 适用场景 |
