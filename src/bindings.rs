@@ -342,7 +342,151 @@ pub fn save_bindings(root: &Path, cfg: &BindingsConfig) -> Result<BindingsConfig
     let tmp = p.with_extension("ini.tmp");
     fs::write(&tmp, out.as_bytes()).map_err(|e| format!("写入临时键位文件失败: {e}"))?;
     fs::rename(&tmp, &p).map_err(|e| format!("保存 bindings.ini 失败: {e}"))?;
-    Ok(load_bindings(root))
+    let fresh = load_bindings(root);
+    // Keep CCF/LARP translated runtime bindings synced immediately (supports live 300ms hot-reload)
+    let _ = write_ccf_runtime_bindings_from(root, &fresh);
+    Ok(fresh)
+}
+
+fn strip_key_tokens(raw: &str, drop_ci: &[&str]) -> String {
+    let kept: Vec<&str> = raw
+        .split(',')
+        .map(str::trim)
+        .filter(|tok| {
+            !tok.is_empty()
+                && !tok.eq_ignore_ascii_case("none")
+                && !drop_ci.iter().any(|d| tok.eq_ignore_ascii_case(d))
+        })
+        .collect();
+    if kept.is_empty() {
+        "none".to_string()
+    } else {
+        kept.join(", ")
+    }
+}
+
+/// Generates a CCF 2.0 / LARP compatible runtime bindings file (`logs/ccf_bindings_runtime.ini`)
+/// from the shared VODKA-format `bindings.ini`:
+/// 1. Normalizes `Sensitivity = 1.0` so CCF's `mousehook` never multiplies `CAMERA_SENS` by
+///    VODKA's stick sensitivity (`0.135`, which previously made mouse look ~30x too slow).
+/// 2. When `AutoPadLayout = 1` (GTA 6 default Standard pad scheme: A=Jump, LS=Sprint, X=Reload,
+///    B=Crouch), applies VODKA's exact 4-button rotation `(A->LS, LS->B, B->X, X->A)` and sets
+///    `SprintMode = hold` so `Shift` sprints cleanly, `Space` jumps, `R` reloads, `Ctrl` crouches,
+///    and `Enter`/`Backspace` keep menu confirm/cancel intact.
+pub fn prepare_ccf_runtime_bindings(root: &Path) -> Option<(PathBuf, f32)> {
+    let p = bindings_path(root);
+    if !p.is_file() {
+        return None;
+    }
+    let cfg = load_bindings(root);
+    let out_path = write_ccf_runtime_bindings_from(root, &cfg).ok()?;
+    Some((out_path, cfg.aim_sensitivity.clamp(0.00005, 0.05)))
+}
+
+fn write_ccf_runtime_bindings_from(root: &Path, cfg: &BindingsConfig) -> Result<PathBuf, String> {
+    let logs = root.join("logs");
+    fs::create_dir_all(&logs).map_err(|e| format!("创建 logs 目录失败: {e}"))?;
+    let dst = logs.join("ccf_bindings_runtime.ini");
+
+    let g = |k: &str, fb: &str| -> String {
+        cfg.keys
+            .get(k)
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(fb)
+            .to_string()
+    };
+    let b = |v: bool| if v { "1" } else { "0" };
+
+    let mut out = String::with_capacity(1400);
+    out.push_str("# Auto-translated runtime bindings for CCF 2.0 / LARP (source: bindings.ini)\r\n");
+    out.push_str("Sensitivity = 1.0\r\n");
+    out.push_str(&format!("InvertY = {}\r\n", b(cfg.invert_y)));
+    out.push_str(&format!("KeyboardDriving = {}\r\n", b(cfg.keyboard_driving)));
+    out.push_str(&format!("VehicleAutoCenter = {}\r\n", cfg.vehicle_auto_center));
+    out.push_str(&format!("Headlights = {}\r\n", g("Headlights", "H")));
+    out.push_str(&format!("Horn = {}\r\n", g("Horn", "E")));
+    out.push_str(&format!("Handbrake = {}\r\n", g("Handbrake", "Space")));
+    out.push_str(&format!("AircraftYawLeft = {}\r\n", g("AircraftYawLeft", "Q")));
+    out.push_str(&format!("AircraftYawRight = {}\r\n", g("AircraftYawRight", "E")));
+    out.push_str(&format!("AircraftPitchForward = {}\r\n", g("AircraftPitchForward", "Num8")));
+    out.push_str(&format!("AircraftPitchBack = {}\r\n", g("AircraftPitchBack", "Num5")));
+    out.push_str(&format!("AircraftGear = {}\r\n", g("AircraftGear", "G")));
+    out.push_str(&format!("Focus = {}\r\n", g("Focus", "CapsLock, Mouse4")));
+    out.push_str(&format!("RightStickMouse = {}\r\n", g("RightStickMouse", "Alt")));
+    out.push_str(&format!("MoveUp = {}\r\n", g("MoveUp", "W")));
+    out.push_str(&format!("MoveDown = {}\r\n", g("MoveDown", "S")));
+    out.push_str(&format!("MoveLeft = {}\r\n", g("MoveLeft", "A")));
+    out.push_str(&format!("MoveRight = {}\r\n", g("MoveRight", "D")));
+    out.push_str(&format!("RT = {}\r\n", g("RT", "Mouse1")));
+    out.push_str(&format!("LT = {}\r\n", g("LT", "Mouse2")));
+
+    if cfg.auto_pad_layout {
+        // GTA 6 Default "Standard" pad scheme: LS=Sprint, A=Jump, X=Reload/Melee, B=Crouch.
+        let sprint_raw = g("Sprint", "Shift");
+        let sprint_key = if sprint_raw.eq_ignore_ascii_case("none") {
+            let from_a = strip_key_tokens(&g("A", "Shift"), &["enter"]);
+            if from_a.eq_ignore_ascii_case("none") {
+                "Shift".to_string()
+            } else {
+                from_a
+            }
+        } else {
+            sprint_raw
+        };
+        let jump_key = g("X", "Space");
+        let reload_key = {
+            let stripped = strip_key_tokens(&g("B", "R"), &["backspace"]);
+            if stripped.eq_ignore_ascii_case("none") {
+                "R".to_string()
+            } else {
+                stripped
+            }
+        };
+        let crouch_key = g("LS", "Ctrl");
+
+        // Do NOT enable 9 Hz Xbox-A tap pulse when Xbox A is Jump in Standard layout!
+        out.push_str("SprintMode = hold\r\n");
+        out.push_str(&format!("A = {jump_key}\r\n"));
+        out.push_str("confirm = Enter\r\n");
+        out.push_str(&format!("X = {reload_key}\r\n"));
+        out.push_str(&format!("B = {crouch_key}\r\n"));
+        out.push_str("cancel = Backspace\r\n");
+        out.push_str(&format!("LS = {sprint_key}\r\n"));
+    } else {
+        out.push_str(&format!("SprintMode = {}\r\n", cfg.sprint_mode));
+        let sprint_raw = g("Sprint", "Shift");
+        let a_raw = g("A", "Shift, Enter");
+        if !sprint_raw.eq_ignore_ascii_case("none") {
+            out.push_str(&format!("A = {sprint_raw}\r\n"));
+            out.push_str("confirm = Enter\r\n");
+        } else {
+            out.push_str(&format!("A = {a_raw}\r\n"));
+        }
+        out.push_str(&format!("B = {}\r\n", g("B", "R, Backspace")));
+        out.push_str(&format!("X = {}\r\n", g("X", "Space")));
+        out.push_str(&format!("LS = {}\r\n", g("LS", "Ctrl")));
+    }
+
+    out.push_str(&format!("Y = {}\r\n", g("Y", "F")));
+    out.push_str(&format!("LB = {}\r\n", g("LB", "Tab")));
+    out.push_str(&format!("RB = {}\r\n", g("RB", "Q, Mouse5")));
+    out.push_str(&format!("RS = {}\r\n", g("RS", "C, Mouse3")));
+    out.push_str(&format!("Menu = {}\r\n", g("Menu", "Esc")));
+    out.push_str(&format!("View = {}\r\n", g("View", "V")));
+    out.push_str(&format!("DpadUp = {}\r\n", g("DpadUp", "Up")));
+    out.push_str(&format!("DpadDown = {}\r\n", g("DpadDown", "Down")));
+    out.push_str(&format!("DpadLeft = {}\r\n", g("DpadLeft", "Left")));
+    out.push_str(&format!("DpadRight = {}\r\n", g("DpadRight", "E, Right")));
+    out.push_str(&format!("LookUp = {}\r\n", g("LookUp", "I")));
+    out.push_str(&format!("LookDown = {}\r\n", g("LookDown", "K")));
+    out.push_str(&format!("LookLeft = {}\r\n", g("LookLeft", "J")));
+    out.push_str(&format!("LookRight = {}\r\n", g("LookRight", "L")));
+
+    let tmp = dst.with_extension("ini.tmp");
+    fs::write(&tmp, out.as_bytes()).map_err(|e| format!("写入 CCF 运行时键位文件失败: {e}"))?;
+    fs::rename(&tmp, &dst).map_err(|e| format!("保存 CCF 运行时键位文件失败: {e}"))?;
+    Ok(dst)
 }
 
 pub fn apply_bindings_preset(root: &Path, preset_id: &str) -> Result<BindingsConfig, String> {
@@ -359,4 +503,48 @@ pub fn apply_bindings_preset(root: &Path, preset_id: &str) -> Result<BindingsCon
         cfg.prompts = "keys".into();
     }
     save_bindings(root, &cfg)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ccf_runtime_bindings_rotates_standard_pad_layout_and_fixes_mouse_sensitivity() {
+        let tmp = std::env::temp_dir().join(format!("ccf_bind_bridge_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+
+        let mut cfg = apply_bindings_preset(&tmp, "gta5_steam").unwrap();
+        cfg.aim_sensitivity = 0.0060;
+        cfg.stick_sensitivity = 0.135;
+        cfg.auto_pad_layout = true;
+        save_bindings(&tmp, &cfg).unwrap();
+
+        let (rt_path, aim_sens) = prepare_ccf_runtime_bindings(&tmp).expect("runtime bindings");
+        assert!((aim_sens - 0.0060).abs() < 1e-6);
+        let text = fs::read_to_string(&rt_path).unwrap();
+        assert!(text.contains("Sensitivity = 1.0"));
+        assert!(text.contains("SprintMode = hold"));
+        assert!(text.contains("LS = Shift"));
+        assert!(text.contains("A = Space"));
+        assert!(text.contains("confirm = Enter"));
+        assert!(text.contains("X = R"));
+        assert!(text.contains("B = Ctrl"));
+        assert!(text.contains("cancel = Backspace"));
+        assert!(!text.contains("\nSprint = "));
+
+        // When AutoPadLayout = 0 (Classic pad scheme), preserve literal A/X/B/LS & tap sprint
+        cfg.auto_pad_layout = false;
+        save_bindings(&tmp, &cfg).unwrap();
+        let (rt_path2, _) = prepare_ccf_runtime_bindings(&tmp).unwrap();
+        let text2 = fs::read_to_string(&rt_path2).unwrap();
+        assert!(text2.contains("Sensitivity = 1.0"));
+        assert!(text2.contains("SprintMode = tap"));
+        assert!(text2.contains("A = Shift"));
+        assert!(text2.contains("X = Space"));
+        assert!(text2.contains("LS = Ctrl"));
+
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

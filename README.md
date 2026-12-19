@@ -1,25 +1,35 @@
-# 🦸‍♂️ 中国人能飞 2.0（v2.0.1 最新 · PS5 手柄警用频道播报 · 默认无边框全屏 · 自研原生 DLSS 5）
+# 🦸‍♂️ 中国人能飞 2.0（v2.0.2 最新 · DLSS 4x 插帧修复 · 键鼠 1:1 对齐 · PS5 手柄警用频道播报 · 自研原生 DLSS 5）
 
 专为 PC 玩家打造的 **游戏开源中文极速启动平台**（Rust + WebView2 原生轻量化，GPL-3.0 开源）。
 **N卡 / A卡 / Intel 显卡全系共用同一个纯净发布包**，一套启动器整合 **自研 Zen 5 / Zen 4 / 通用 AVX2 三架构 PGO+Fat-LTO 满血内核（原生支持 DLSS 5 神经渲染 + 中文赛博 F9/F10）**、**VODKA v0.7.7 开源移植**、**LARP v0.6 开源移植** 以及 **PengVIn Linux 专属独立端口**，三大 Windows 引擎**共享存档 / MOD / 键位，严格隔离着色器缓存槽**。
 
 ---
 
-## 📦 立即下载（最新 v2.0.1 热更新补丁 · 基于 v2.0.0 完整整合包）
+## 📦 立即下载（最新 v2.0.2 重要热更新补丁 · 基于 v2.0.0 完整整合包）
 
-> **老用户无损秒升（推荐）**：已有 `v2.0.0` 玩家直接在启动器内点击 **「检查更新 → 一键更新」** 即可 2 秒升级至 `v2.0.1`（仅 `6.46 MB`，存档 / MOD / 内核 / 着色器缓存 100% 保留）。
-> **新用户一步到位**：先下载 `v2.0.0` 完整纯净整合包（解压即用），打开后点一次「检查更新」即升级到最新 `v2.0.1`：
+> **老用户无损秒升（强烈推荐）**：已有 `v2.0.0` / `v2.0.1` 玩家直接在启动器内点击 **「检查更新 → 一键更新」** 即可 2 秒升级至 `v2.0.2`（仅 `6.47 MB`，存档 / MOD / 内核 / 着色器缓存 100% 保留）。
+> **新用户一步到位**：先下载 `v2.0.0` 完整纯净整合包（解压即用），打开后点一次「检查更新」即升级到最新 `v2.0.2`：
 > - **☁️ 夸克网盘国内高速下载（v2.0.0 完整纯净整合包，439.05 MB）**：https://pan.quark.cn/s/6dcb67785e4d · 提取码：`AqWb`（夸克 APP 口令：`/~12a33d6uGs~:/`）
-> - **GitHub 发布页直达**：[v2.0.1 轻量热更新补丁](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.1) · [v2.0.0 完整正式版](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
+> - **GitHub 发布页直达**：[v2.0.2 重要热更新补丁](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.2) · [v2.0.0 完整正式版](https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.0) · [Releases Latest](https://github.com/Seve11en/ChineseCanFly/releases/latest)
 
 | 发布包 | 体积 | 适用场景 |
 |---|---|---|
-| **`ChineseCanFly-v2.0.1-LauncherOnly.zip`** | `6.46 MB` | **v2.0.1 轻量热更新补丁（最新）**：新增 PS5 手柄内置扬声器 & 警用频道播报面板（含一键发声试听）+ 默认 DX12 无边框全屏，直接覆盖或启动器内一键升级 |
+| **`ChineseCanFly-v2.0.2-LauncherOnly.zip`** | `6.47 MB` | **v2.0.2 重要热更新补丁（最新）**：修复 DLSS-G 2x/3x/4x 插帧报错 + 修复 CCF 2.0 键鼠错位与鼠标灵敏度过慢 + 含 v2.0.1 PS5 手柄警用频道播报与默认无边框全屏 |
 | **`ChineseCanFly-v2.0.0-Full-AllInOne.zip`** | `439.05 MB` | **新用户推荐完整整合包**：含启动器 + Zen 5 / Zen 4 / 通用 AVX2 三架构原生 DLSS 5 内核 + VODKA v0.7.7 + LARP v0.6 + 全套运行库与 DLSS 5 + 《使用说明.txt》 |
 | **`ChineseCanFly-v2.0.0-RuntimePack.zip`** | `182.85 MB` | **独立基础运行库包**（D3D12 / DLSS / Streamline / FSR / XeSS / SDL3 / locales，供启动器内「一键补齐缺失运行库」自动拉取） |
 | **`ChineseCanFly-v2.0.0-DLSS5-NR.zip`** | `189.02 MB` | **独立 DLSS 5 神经渲染前置包**（`dlss-nr-compat/nvngx_dlssnr.dll`，供启动器内「一键部署 DLSS 5 前置」自动拉取） |
 | **`ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip`** | `11.49 MB` | **单独获取自研 Zen 5 PGO 内核（原生 DLSS 5）**（9800X3D / 9950X3D 等专享） |
 | **`ChineseCanFly-v2.0.0-CCFKernel-Zen4-PGO.zip`** | `11.49 MB` | **单独获取自研 Zen 4 PGO 内核（原生 DLSS 5）**（7800X3D / 7950X3D / 7840H 等专享） |
+
+---
+
+## 🛠️ v2.0.2 重要修复亮点
+
+1. **彻底修复 DLSS-G 帧生成插帧（2x / 3x / 4x）失效与 `0xbad00005` 报错**
+   - 每次启动前及导入运行库时，自动同步新版 `streamline\nvngx_dlssg.dll`（`310.9.16.0`）至 `dlss\nvngx_dlssg.dll`，彻底防止 NGX 回退到旧版 `310.2.1.0` 导致不支持 3x/4x 多帧生成及整局自动关闭插帧（RTX 5070 实测解锁最高 6x、4x 稳定 0 报错）。
+2. **彻底修复自研 CCF 2.0 键鼠错位与鼠标灵敏度衰减近 30 倍问题**
+   - 新增三引擎键鼠自动翻译桥：启用 `AutoPadLayout = 1` 时自动将键位对齐游戏默认手柄方案（`Shift` 奔跑 / `Space` 跳跃 / `R` 换弹 / `Ctrl` 蹲下，`Enter`/`Backspace` 保留菜单确认返回），告别按 Shift 变成跳跃。
+   - 自动固定 CCF 2.0 运行时 `Sensitivity = 1.0` 并 1:1 透传你设定的 `AimSensitivity` 至 `LARP_MOUSE_CAMERA_SENS`，三引擎鼠标视角灵敏度完全一致。
 
 ---
 
@@ -71,6 +81,7 @@ cargo build --release
 ## 🔐 校验清单（SHA-256）
 
 ```text
+a4d4b60ce443915f3fd7ae30af0e968dc5621b55bd597c2fc08ae8fbc67bd633  ChineseCanFly-v2.0.2-LauncherOnly.zip
 cfef5aa26a3c642a900e1d2320027a63e6da73443d294675042cfb76351dc4e0  ChineseCanFly-v2.0.1-LauncherOnly.zip
 d3c8c3d64ffb5a9da3d7c139172bb7053588ae660afdc9d2bd314154ee97511b  ChineseCanFly-v2.0.0-LauncherOnly.zip
 b31e37d353df3ab0699f517dfae69fcd2876ecc8502573b5f9a54bac05b810fd  ChineseCanFly-v2.0.0-CCFKernel-Zen5-PGO.zip

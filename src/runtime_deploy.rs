@@ -1210,6 +1210,11 @@ where
             let _ = fs::set_permissions(&dest, fs::metadata(&dest).unwrap().permissions());
         }
         fs::copy(picked, &dest).map_err(|e| format!("写入 {} 失败: {e}", dest.display()))?;
+        if low == "nvngx_dlssg.dll" {
+            let dlss_copy = root.join("dlss").join(&fname);
+            let _ = fs::create_dir_all(root.join("dlss"));
+            let _ = fs::copy(picked, &dlss_copy);
+        }
         deployed_items.push(label.into());
     } else if low.ends_with(".zip") {
         let comp_ids = if target.eq_ignore_ascii_case("dlss5") || target.eq_ignore_ascii_case("dlss5_nr") {

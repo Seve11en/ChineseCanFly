@@ -185,6 +185,7 @@ impl Runner {
             Some(&resolved.exe_path),
         );
         ensure_agility_sdk_visible(root, &resolved.exe_path);
+        ensure_dlssg_synced(root);
         let applied_env = apply_common_env(&mut cmd, st, hw, &resolved, &adaptive);
         write_launch_snapshot(root, st, &resolved, &adaptive, &applied_env, "play");
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -570,6 +571,32 @@ fn ensure_agility_sdk_visible(root: &Path, exe_path: &Path) {
         .status();
 }
 
+/// Ensure `dlss\nvngx_dlssg.dll` stays synced with `streamline\nvngx_dlssg.dll` (310.9.16.0+),
+/// because native NGX DLSS Frame Generation (`dlssfg`) looks up `nvngx_dlssg.dll` inside
+/// `LARP_DLSS_PATH` (`dlss\`). Without it, NGX falls back to an old system/OTA `310.2.1.0` copy
+/// which lacks RTX 50 3x/4x MFG and fails evaluation with `0xbad00005 (InvalidParameter)`.
+pub(crate) fn ensure_dlssg_synced(root: &Path) {
+    let sl_dll = root.join("streamline").join("nvngx_dlssg.dll");
+    let dlss_dir = root.join("dlss");
+    let dlss_dll = dlss_dir.join("nvngx_dlssg.dll");
+
+    if sl_dll.is_file() {
+        let sl_len = fs::metadata(&sl_dll).map(|m| m.len()).unwrap_or(0);
+        let dlss_len = fs::metadata(&dlss_dll).map(|m| m.len()).unwrap_or(0);
+        if sl_len > 100_000 && sl_len != dlss_len {
+            let _ = fs::create_dir_all(&dlss_dir);
+            let _ = fs::copy(&sl_dll, &dlss_dll);
+        }
+    } else if dlss_dll.is_file() {
+        let dlss_len = fs::metadata(&dlss_dll).map(|m| m.len()).unwrap_or(0);
+        if dlss_len > 100_000 {
+            let sl_dir = root.join("streamline");
+            let _ = fs::create_dir_all(&sl_dir);
+            let _ = fs::copy(&dlss_dll, &sl_dll);
+        }
+    }
+}
+
 fn write_launch_snapshot(
     root: &Path,
     st: &LauncherState,
@@ -701,7 +728,22 @@ fn apply_common_env(
 
     set_tracked_env(cmd, &mut tracked, "LARP_SDL_PATH", root.to_string_lossy().to_string());
     let bind = root.join("bindings.ini");
-    if bind.is_file() {
+    if resolved.engine_id == engines::ENGINE_VODKA {
+        cmd.env_remove("LARP_MOUSE_SENS");
+        cmd.env_remove("LARP_MOUSE_CAMERA_SENS");
+        if bind.is_file() {
+            set_tracked_env(cmd, &mut tracked, "LARP_MNK_BINDINGS", bind.to_string_lossy().to_string());
+        }
+    } else if let Some((rt_bind, aim_sens)) = crate::bindings::prepare_ccf_runtime_bindings(root) {
+        set_tracked_env(
+            cmd,
+            &mut tracked,
+            "LARP_MNK_BINDINGS",
+            rt_bind.to_string_lossy().to_string(),
+        );
+        set_tracked_env(cmd, &mut tracked, "LARP_MOUSE_SENS", "1.0");
+        set_tracked_env(cmd, &mut tracked, "LARP_MOUSE_CAMERA_SENS", format!("{aim_sens:.4}"));
+    } else if bind.is_file() {
         set_tracked_env(cmd, &mut tracked, "LARP_MNK_BINDINGS", bind.to_string_lossy().to_string());
     }
     set_tracked_env(cmd, &mut tracked, "LARP_RESOLUTION", &st.resolution);
@@ -967,6 +1009,25 @@ mod tests {
         assert_eq!(env3.get("LARP_DS_SPEAKER").map(String::as_str), Some("0"));
         assert_eq!(env3.get("LARP_DS_POLICE_RADIO").map(String::as_str), Some("0"));
 
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn ensure_dlssg_synced_copies_streamline_dlssg_into_dlss_dir() {
+        let tmp = std::env::temp_dir().join(format!("ccf_dlssg_sync_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(tmp.join("streamline")).unwrap();
+        let mut fake_dll = vec![0u8; 200_000];
+        fake_dll[0] = b'M';
+        fake_dll[1] = b'Z';
+        fs::write(tmp.join("streamline").join("nvngx_dlssg.dll"), &fake_dll).unwrap();
+
+        ensure_dlssg_synced(&tmp);
+        assert!(tmp.join("dlss").join("nvngx_dlssg.dll").is_file());
+        assert_eq!(
+            fs::metadata(tmp.join("dlss").join("nvngx_dlssg.dll")).unwrap().len(),
+            200_000
+        );
         let _ = fs::remove_dir_all(&tmp);
     }
 }
