@@ -2,8 +2,8 @@
   "universal": {
     "version": "2.0.7",
     "tag": "v2.0.7",
-    "name": "中国人能飞 v2.0.7 — CCF-2.1a 全架构 PGO（VODKA 0.9.0 X3D/RTX50 零画损套件）",
-    "notes": "CCF-2.1a 全架构 PGO+Fat-LTO 零画损升级（启动器 6.85 MB + 按 CPU 自动匹配单架构内核约 11.1–11.4 MB，0 画质改变、0 着色器缓存重建，存档/MOD/着色器 100% 保留）：① 整合 VODKA 0.9.0 X3D 描述符与流式 1% Low 套件（#4234 管线预转型批量保活、按资源延后纹理上传、PREFETCHT0 预取、流式瞬态保留与 64 KiB 条带锁）；② 整合 RTX 50 光追精细 UAV 屏障、2-way 纹理分配缓存、Placed 纹理加速驱逐、大内存保提交与 #4708/#4984 DXCache 启动防死锁；③ 新增高精度帧节奏计时器、Reflex 16 帧自适配门控、#5182 bindings.ini 容错与 Overlay 鼠标自动恢复；④ 完整继承 v2.0.6 自定义帧率防锁 30 与一键导入/卸载 MOD。升级启动器后请在首页「自研 Zen 4/5 专享内核」点击「一键升级」即可自动匹配 Zen 5 / Zen 4 / 通用 AVX2 三架构内核。",
+    "name": "中国人能飞 v2.0.7 — CCF-2.1a + LMB 0.8.x 全架构 PGO（X3D/RTX50 零画损套件）",
+    "notes": "CCF-2.1a + LMB 0.8.x 全架构 PGO+Fat-LTO 零画损升级（启动器 6.86 MB + 按 CPU 自动匹配单架构内核，0 画质改变、0 着色器缓存重建，存档/MOD/着色器 100% 保留）：① 新增 LMB 0.8.x Ryzen X3D 零画损套件（AVX-512 软件遮挡剔除、无锁 2 级 64 KiB 直接基数页表、VODKA #4020 流式贴图防糊修复、D16_S8 车灯波纹修复与启动器一键 2 MB OS 大页内存授权）；② 整合 VODKA 0.9.0 描述符/流式 1% Low 与 RTX 50 光追精细 UAV 屏障、Placed 纹理加速驱逐、大内存保提交与 DXCache 防死锁；③ 修复配置来源冲突、无锁帧回退 30 FPS，LARP 上游切至 larp-more-better 官方源并完成全项目代码整洁化。",
     "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.7",
     "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.7/ChineseCanFly-v2.0.7-LauncherOnly.zip",
     "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-RuntimePack.zip",
@@ -16,8 +16,8 @@
   "amd": {
     "version": "2.0.7",
     "tag": "v2.0.7",
-    "name": "中国人能飞 v2.0.7 — CCF-2.1a 全架构 PGO（全卡统一 · VODKA 0.9.0 X3D/RTX50 零画损套件）",
-    "notes": "CCF-2.1a 全架构 PGO+Fat-LTO 零画损升级（0 画质改变、0 着色器缓存重建，存档/MOD/着色器 100% 保留）：整合 VODKA 0.9.0 X3D 描述符与流式 1% Low 套件、光追精细 UAV 屏障、Placed 纹理加速驱逐、高精度帧节奏计时器、bindings.ini 容错与 Overlay 鼠标恢复，并完整继承 v2.0.6 自定义帧率防锁 30 与一键导入/卸载 MOD。",
+    "name": "中国人能飞 v2.0.7 — CCF-2.1a + LMB 0.8.x 全架构 PGO（全卡统一零画损套件）",
+    "notes": "CCF-2.1a + LMB 0.8.x 全架构 PGO+Fat-LTO 零画损升级（0 画质改变、0 着色器缓存重建，存档/MOD/着色器 100% 保留）：新增 AVX-512 软件遮挡剔除、无锁 2 级基数页表、流式贴图防糊修复、D16_S8 车灯波纹修复、启动器一键 2 MB OS 大页授权与 VODKA 0.9.0 1% Low 套件，同步修复配置来源冲突、无锁帧回退 30 FPS 并将 LARP 上游切换至 larp-more-better 官方源。",
     "release_url": "https://github.com/Seve11en/ChineseCanFly/releases/tag/v2.0.7",
     "launcher_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.7/ChineseCanFly-v2.0.7-LauncherOnly.zip",
     "runtime_pack_zip_url": "https://github.com/Seve11en/ChineseCanFly/releases/download/v2.0.0/ChineseCanFly-v2.0.0-RuntimePack.zip",
